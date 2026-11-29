@@ -1,4 +1,5 @@
 import type { Checklist, GoToPreset, NewsFilters, PineScript, Session, Strategy, Trade } from '../lib/types';
+import type { PropAccount } from '../lib/prop';
 import { isTimeZone } from '../lib/timezone';
 import { cleanChartStyle, type ChartStyleOverrides } from '../chart/style';
 import { cleanChartPrefs, cleanDrawDefaults, cleanIndicatorDefaults, cleanTvSettings, type ChartPrefs, type DrawDefault, type IndicatorDefault } from './chartPrefs';
@@ -16,13 +17,13 @@ import { cleanChartPrefs, cleanDrawDefaults, cleanIndicatorDefaults, cleanTvSett
  * Shared by the app (services/workspaceSync) and the API server (server/src/workspace.ts).
  */
 
-export const WS_COLLECTIONS = ['sessions', 'trades', 'strategies', 'checklists', 'goToPresets', 'scripts'] as const;
+export const WS_COLLECTIONS = ['sessions', 'trades', 'strategies', 'checklists', 'goToPresets', 'scripts', 'propAccounts'] as const;
 export type WsCollection = (typeof WS_COLLECTIONS)[number];
 
 /** Collections that list the newest first: new items go to the top, the others take them at the end. */
-const NEWEST_FIRST: ReadonlySet<WsCollection> = new Set(['sessions', 'strategies', 'checklists', 'scripts']);
+const NEWEST_FIRST: ReadonlySet<WsCollection> = new Set(['sessions', 'strategies', 'checklists', 'scripts', 'propAccounts']);
 
-export const WS_LIMITS: Record<WsCollection, number> = { sessions: 500, trades: 20_000, strategies: 200, checklists: 200, goToPresets: 100, scripts: 100 };
+export const WS_LIMITS: Record<WsCollection, number> = { sessions: 500, trades: 20_000, strategies: 200, checklists: 200, goToPresets: 100, scripts: 100, propAccounts: 200 };
 /** Longest Pine script kept (characters). */
 export const SCRIPT_MAX_CHARS = 100_000;
 /** Largest stored copy (JSON). */
@@ -101,6 +102,8 @@ export interface WorkspaceData {
   goToPresets: GoToPreset[];
   /** Pine scripts (the strategy tester). */
   scripts: PineScript[];
+  /** Prop challenge accounts (lib/prop). */
+  propAccounts: PropAccount[];
   /** Practice seconds per local day. */
   dailySeconds: Record<string, number>;
   /** Market time stepped through on the chart. */
@@ -146,6 +149,7 @@ export const emptyWorkspace = (): WorkspaceData => ({
   checklists: [],
   goToPresets: [],
   scripts: [],
+  propAccounts: [],
   dailySeconds: {},
   replayedMs: 0,
   prefs: {},
@@ -153,7 +157,7 @@ export const emptyWorkspace = (): WorkspaceData => ({
 
 export const emptyBase = (): WorkspaceBase => ({
   rev: 0,
-  items: { sessions: {}, trades: {}, strategies: {}, checklists: {}, goToPresets: {}, scripts: {} },
+  items: { sessions: {}, trades: {}, strategies: {}, checklists: {}, goToPresets: {}, scripts: {}, propAccounts: {} },
   dailySeconds: {},
   replayedMs: 0,
   prefs: {},
@@ -339,6 +343,7 @@ function validItem(c: WsCollection, v: unknown): boolean {
   if (!isObj(v) || !isId(v.id)) return false;
   if (c === 'trades' && !isId(v.sessionId)) return false;
   if (c === 'scripts' && (typeof v.code !== 'string' || v.code.length > SCRIPT_MAX_CHARS || typeof v.name !== 'string' || v.name.length > 120)) return false;
+  if (c === 'propAccounts' && (!Array.isArray(v.phases) || v.phases.length > 2 || !v.phases.every((p: unknown) => isObj(p) && isId(p.sessionId)))) return false;
   return true;
 }
 

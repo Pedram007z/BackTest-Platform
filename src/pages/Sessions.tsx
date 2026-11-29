@@ -398,7 +398,9 @@ function SessionsList({ sessions }: { sessions: Session[] }) {
 }
 
 export default function Sessions() {
-  const sessions = useStore((s) => s.sessions);
+  // a prop account's phases live in «چالش پراپ»
+  const all = useStore((s) => s.sessions);
+  const sessions = useMemo(() => all.filter((s) => !s.propId), [all]);
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
   const sorted = useMemo(() => [...sessions].sort((a, b) => (b.lastOpenedAt ?? b.createdAt) - (a.lastOpenedAt ?? a.createdAt)), [sessions]);

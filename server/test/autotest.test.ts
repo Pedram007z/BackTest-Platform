@@ -13,7 +13,8 @@ let free: { token: string; user: { id: string } };
 const form = { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } };
 const checkout = (token: string, body: object) => s.call('POST', '/api/payments/checkout', { planId: 'pro-12m', gateway: 'zarinpal', ...body }, token);
 const user = (id: string) => s.db().users.find((u: any) => u.id === id)!;
-const today = () => new Date().toISOString().slice(0, 10);
+// the server's days are Tehran's (UTC+3:30, util.todayKey): after 20:30 UTC that is already tomorrow
+const today = () => new Date(Date.now() + 3.5 * 3_600_000).toISOString().slice(0, 10);
 const addDays = (k: string, n: number) => new Date(Date.parse(`${k}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 before(async () => {

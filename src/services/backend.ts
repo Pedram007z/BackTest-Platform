@@ -1,5 +1,8 @@
 import type { BlogPostInput } from './blog';
 import type { WorkspacePatch, WorkspaceReply } from './workspace';
+import type { PropAccountRow, PropClickStats, PropLink, PropOverview, PropPartner, PropPartnerAdmin, PropPlacement, PublicPropPartner } from './propTracking';
+import type { PropAccount } from '../lib/prop';
+import type { Trade } from '../lib/types';
 import type {
   AccountUser,
   ActivityQuery,
@@ -79,6 +82,16 @@ export type AnnouncementInput = Omit<Announcement, 'media' | 'version' | 'views'
   showAgain?: boolean;
 };
 
+/** The admin's view of the prop accounts users made. */
+export interface PropOverviewReply extends PropOverview {
+  rows: Page<PropAccountRow>;
+}
+export interface PropAccountDetail {
+  row: PropAccountRow;
+  account: PropAccount;
+  trades: Trade[];
+}
+
 export interface AdminApi {
   stats(): Promise<AdminStats>;
   users(q: UserQuery): Promise<Page<AccountUser>>;
@@ -149,6 +162,17 @@ export interface AdminApi {
   blogPost(id: string): Promise<BlogPost>;
   saveBlogPost(p: BlogPostInput): Promise<BlogPost>;
   deleteBlogPost(id: string): Promise<void>;
+  /** The prop challenge simulator: the accounts users made, the partner firm and its links, the clicks. */
+  propOverview(q: { days: number; status?: string; q?: string; page?: number }): Promise<PropOverviewReply>;
+  propAccount(userId: string, accountId: string): Promise<PropAccountDetail>;
+  /** Removes the account (and its sessions) from the user's data; on the free plan it may then make another. */
+  deletePropAccount(userId: string, accountId: string): Promise<void>;
+  propPartner(): Promise<PropPartnerAdmin>;
+  savePropPartner(p: PropPartner, opts?: { newKey?: boolean }): Promise<PropPartnerAdmin>;
+  savePropLink(link: Partial<PropLink>): Promise<PropPartnerAdmin>;
+  deletePropLink(id: string): Promise<PropPartnerAdmin>;
+  propStats(q: { days: number; slug?: string }): Promise<PropClickStats>;
+  propClicksCsv(q: { days: number; slug?: string }): Promise<string>;
 }
 
 export interface Backend {
@@ -200,6 +224,12 @@ export interface Backend {
   announcementSeen(id: string): Promise<void>;
   /** The newest published blog posts (home page). */
   latestBlogPosts(limit: number): Promise<BlogPostSummary[]>;
+  /** The partner prop firm offered in the prop section (null: none). */
+  propPartner(): Promise<PublicPropPartner | null>;
+  /** A click on the partner offer (its id goes to the partner's site with the visitor). */
+  propClick(input: { id: string; placement: PropPlacement }): Promise<void>;
+  /** The offer was shown at these places (counted once a day per user). */
+  propImpressions(placements: PropPlacement[]): Promise<void>;
   admin: AdminApi;
 }
 

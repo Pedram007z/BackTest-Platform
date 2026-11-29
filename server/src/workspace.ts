@@ -6,8 +6,9 @@ import { config } from './config';
 import { FileReply, HttpError, badRequest, notFound, type Ctx } from './http';
 import type { AccountUser } from './shared';
 import { storeBacktestCopy } from './backtests';
+import { dropPropCopy, storePropCopy } from './prop';
 import { cleanSnapshot } from '../../src/services/backtests';
-import { FREE_SESSION_MESSAGE, freeSessionsAllowed, onFreePlan } from '../../src/services/plan';
+import { FREE_PROP_MESSAGE, FREE_SESSION_MESSAGE, freePropAllowed, freeSessionsAllowed, onFreePlan, regularSessions } from '../../src/services/plan';
 import { todayKey } from './util';
 import {
   WS_COLLECTIONS,
@@ -43,6 +44,8 @@ interface WorkspaceDoc {
   removed: Partial<Record<WsCollection, Record<string, number>>>;
   /** Ids of the last changes applied (a resent change is not applied twice). */
   pids: string[];
+  /** Every prop account the user made, deleted ones too (the free plan has one); an admin's deletion frees its place. */
+  propCreated?: string[];
   ip?: string;
   userAgent?: string;
 }
@@ -80,7 +83,17 @@ function load(userId: string): WorkspaceDoc | null {
   try {
     if (existsSync(wsFile(userId))) {
       const raw = JSON.parse(readFileSync(wsFile(userId), 'utf8'));
-      doc = { v: 1, rev: raw.rev ?? 0, updatedAt: raw.updatedAt ?? 0, data: { ...emptyWorkspace(), ...raw.data }, removed: raw.removed ?? {}, pids: raw.pids ?? [], ip: raw.ip, userAgent: raw.userAgent };
+      doc = {
+        v: 1,
+        rev: raw.rev ?? 0,
+        updatedAt: raw.updatedAt ?? 0,
+        data: { ...emptyWorkspace(), ...raw.data },
+        removed: raw.removed ?? {},
+        pids: raw.pids ?? [],
+        ip: raw.ip,
+        userAgent: raw.userAgent,
+        propCreated: raw.propCreated,
+      };
     }
   } catch (e) {
     console.error(`[workspace] cannot read ${wsFile(userId)}:`, (e as Error).message);
@@ -118,6 +131,7 @@ export function flushWorkspaces() {
     try {
       writeAtomic(wsFile(userId), JSON.stringify(doc));
       storeBacktestCopy(userId, cleanSnapshot(doc.data), { syncedAt: doc.updatedAt, ip: doc.ip, userAgent: doc.userAgent });
+      storePropCopy(userId, doc.data);
       tidyShots(userId, doc.data);
     } catch (e) {
       console.error(`[workspace] cannot save ${userId}:`, (e as Error).message);
@@ -148,10 +162,15 @@ function apply(
   // an item deleted after the revision the sender knew is not brought back by its change
   const skip = (c: WsCollection, item: { id: string; sessionId?: string }) => removedAt(c, item.id) > baseRev || (c === 'trades' && removedAt('sessions', item.sessionId) > baseRev);
   const data = applyPatch(doc.data, patch, { skip });
-  // the free plan has one session (an account that already had more keeps them, but adds no new one)
-  if (meta.freePlan && !freeSessionsAllowed(new Set(doc.data.sessions.map((x) => x.id)), data.sessions)) {
+  // the free plan has one session (an account that already had more keeps them, but adds no new one);
+  // a prop account's phases are not counted
+  if (meta.freePlan && !freeSessionsAllowed(new Set(doc.data.sessions.map((x) => x.id)), regularSessions(data.sessions, data.propAccounts))) {
     throw new HttpError(403, 'plan_limit', FREE_SESSION_MESSAGE);
   }
+  // and one prop account, ever: deleting it does not make room for another
+  const created = new Set(propCreatedOf(doc));
+  if (meta.freePlan && !freePropAllowed(created, data.propAccounts)) throw new HttpError(403, 'plan_limit', FREE_PROP_MESSAGE);
+  for (const a of data.propAccounts) created.add(a.id);
   const tooBig = workspaceTooBig(data);
   if (tooBig) throw new HttpError(413, 'too_large', 'حجم داده‌های حساب از حد مجاز بیشتر شده است. چند جلسه‌ی قدیمی را حذف کنید.');
   const rev = doc.rev + 1;
@@ -176,6 +195,7 @@ function apply(
     pids: meta.pid ? [...doc.pids, meta.pid].slice(-MAX_PIDS) : doc.pids,
     ip: meta.ip ?? doc.ip,
     userAgent: meta.userAgent ?? doc.userAgent,
+    propCreated: [...created],
   };
   changed(userId, next);
   // a deleted session's chart drawings go with it
@@ -184,6 +204,12 @@ function apply(
 }
 
 const newDoc = (): WorkspaceDoc => ({ v: 1, rev: 0, updatedAt: 0, data: emptyWorkspace(), removed: {}, pids: [] });
+
+/** The prop accounts the user ever made: kept on the copy, or (copies from before) those there and those deleted. */
+function propCreatedOf(doc: WorkspaceDoc): string[] {
+  if (doc.propCreated) return doc.propCreated;
+  return [...new Set([...doc.data.propAccounts.map((a) => a.id), ...Object.keys(doc.removed.propAccounts ?? {})])];
+}
 
 /**
  * POST /api/me/workspace { baseRev, pid, patch }: applies a browser's changes. The whole copy comes
@@ -219,8 +245,31 @@ export function removeWorkspaceSessions(userId: string, sessionIds: string[]): s
   return found.map((s) => s.name);
 }
 
+/** A user's saved data (the admin panel reads their prop accounts from it). */
+export function readWorkspace(userId: string): WorkspaceData | null {
+  return load(userId)?.data ?? null;
+}
+
+/**
+ * An admin removes a prop account (with its sessions and trades) from the user's data. Its place on
+ * the free plan is given back, so the user can make another.
+ */
+export function removeWorkspaceProp(userId: string, accountId: string): string | null {
+  const doc = load(userId);
+  const account = doc?.data.propAccounts.find((a) => a.id === accountId);
+  if (!doc || !account) return null;
+  const sessions = account.phases.map((p) => p.sessionId);
+  const ids = new Set(sessions);
+  const trades = doc.data.trades.filter((t) => ids.has(t.sessionId)).map((t) => t.id);
+  const next = apply(userId, doc, { remove: { propAccounts: [accountId], sessions, trades } }, doc.rev, {});
+  next.propCreated = (next.propCreated ?? []).filter((id) => id !== accountId);
+  changed(userId, next);
+  return account.number;
+}
+
 /** A deleted account's data goes too. */
 export function dropWorkspace(userId: string) {
+  dropPropCopy(userId);
   cache.delete(userId);
   dirty.delete(userId);
   rmSync(wsFile(userId), { force: true });

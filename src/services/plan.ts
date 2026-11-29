@@ -37,6 +37,25 @@ export function freeSessionsAllowed(beforeIds: ReadonlySet<string>, after: reado
   return after.length <= FREE_SESSION_LIMIT || after.every((s) => beforeIds.has(s.id));
 }
 
+/** Prop challenge accounts a free-plan user can ever buy (deleting one does not give it back). */
+export const FREE_PROP_LIMIT = 1;
+export const FREE_PROP_MESSAGE = 'در پلن رایگان فقط یک حساب چالش پراپ می‌توانید بسازید. برای حساب‌های بیشتر اشتراک بگیرید.';
+
+/** Sessions that are not a prop account's phase (the free plan's session limit counts only these). */
+export function regularSessions<S extends { id: string }>(sessions: readonly S[], propAccounts: readonly { phases: readonly { sessionId: string }[] }[]): S[] {
+  const prop = new Set(propAccounts.flatMap((a) => a.phases.map((p) => p.sessionId)));
+  return sessions.filter((s) => !prop.has(s.id));
+}
+
+/**
+ * Whether a free-plan account may add prop accounts: `created` holds every prop account it ever made
+ * (deleted ones too); one that is already there may change.
+ */
+export function freePropAllowed(created: ReadonlySet<string>, after: readonly { id: string }[]): boolean {
+  const added = after.filter((a) => !created.has(a.id));
+  return !added.length || created.size + added.length <= FREE_PROP_LIMIT;
+}
+
 export const FREE_SESSION_MESSAGE = `در پلن رایگان فقط ${FREE_SESSION_LIMIT === 1 ? 'یک' : FREE_SESSION_LIMIT} جلسه می‌توانید داشته باشید. برای جلسه‌های بیشتر اشتراک حرفه‌ای بگیرید.`;
 export const lockedMessage = (f: PlanFeature) => `${PLAN_FEATURE_LABEL[f]} در پلن رایگان قفل است. برای استفاده از آن اشتراک حرفه‌ای بگیرید.`;
 

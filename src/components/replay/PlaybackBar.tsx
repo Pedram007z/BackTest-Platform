@@ -26,6 +26,8 @@ interface Props {
   disabled: boolean;
   /** Back is off: the replay is at the session's start. */
   atStart: boolean;
+  /** Back is off for good (a prop challenge), and why. */
+  rewindLocked?: string;
 }
 
 /**
@@ -33,7 +35,7 @@ interface Props {
  * Step shows one more candle; play keeps stepping at the chosen speed. Back removes the last
  * candle, and the scissors pick a candle on the chart to replay from (never before the session's start).
  */
-export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick, picking, speedIndex, onSpeedIndex, stepTf, onStepTf, disabled, atStart }: Props) {
+export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick, picking, speedIndex, onSpeedIndex, stepTf, onStepTf, disabled, atStart, rewindLocked }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   // where the user put the bar is kept with the account (useStore.chartPrefs.playBar)
   const [pos, setPos] = useState<{ x: number; y: number } | null>(() => useStore.getState().chartPrefs.playBar ?? null);
@@ -105,15 +107,22 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
         <button
           type="button"
           onClick={onPick}
-          disabled={atStart}
+          disabled={atStart || !!rewindLocked}
           className={clsx('icon-btn h-9 w-9', picking && 'bg-accent/15 text-accent')}
           aria-pressed={picking}
-          aria-label="انتخاب کندل برای بازپخش از آن"
-          title="برگشت: روی کندلی که می‌خواهید بازپخش از بعد آن ادامه پیدا کند کلیک کنید"
+          aria-label={rewindLocked ?? 'انتخاب کندل برای بازپخش از آن'}
+          title={rewindLocked ?? 'برگشت: روی کندلی که می‌خواهید بازپخش از بعد آن ادامه پیدا کند کلیک کنید'}
         >
           <Scissors size={17} />
         </button>
-        <button type="button" onClick={onStepBack} disabled={atStart} className="icon-btn h-9 w-9" aria-label="برگشت یک کندل" title="کندل قبلی (←)">
+        <button
+          type="button"
+          onClick={onStepBack}
+          disabled={atStart || !!rewindLocked}
+          className="icon-btn h-9 w-9"
+          aria-label={rewindLocked ?? 'برگشت یک کندل'}
+          title={rewindLocked ?? 'کندل قبلی (←)'}
+        >
           <StepBack size={18} />
         </button>
         <button

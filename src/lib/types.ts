@@ -83,6 +83,8 @@ export interface Session {
   costs?: Record<string, SymbolCosts>;
   /** Where a rewind can go back to: one per replay position where the trader placed, changed, closed or cancelled an order (see the store's `rewind`). */
   checkpoints?: ReplayCheckpoint[];
+  /** A phase of a prop challenge account (lib/prop): its rules apply, rewinding is off. */
+  propId?: string;
 }
 
 /**
@@ -106,7 +108,8 @@ export interface SymbolCosts {
 export type Side = 'buy' | 'sell';
 export type OrderType = 'market' | 'limit' | 'stop';
 export type TradeStatus = 'pending' | 'open' | 'closed' | 'cancelled';
-export type CloseReason = 'tp' | 'sl' | 'manual' | 'session_end';
+/** 'prop': closed when a prop challenge rule was broken (lib/prop). */
+export type CloseReason = 'tp' | 'sl' | 'manual' | 'session_end' | 'prop';
 
 export interface PartialClose {
   /** Market time (UTC ms). */

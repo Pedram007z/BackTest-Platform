@@ -506,7 +506,7 @@ export interface SnapshotTrade {
   r?: number;
   pnl?: number;
   maxR?: number;
-  closeReason?: 'tp' | 'sl' | 'manual' | 'session_end';
+  closeReason?: 'tp' | 'sl' | 'manual' | 'session_end' | 'prop';
   /** Wall-clock times the trade was placed / closed. */
   executedAt: number;
   closedAt?: number;

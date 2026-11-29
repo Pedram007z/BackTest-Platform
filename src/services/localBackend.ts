@@ -8,6 +8,7 @@ import { blogPostError, cleanTags, postIsPublic, slugify, toSummary } from './bl
 import { cleanSnapshot, queryBacktestRows, summarizeSessions } from './backtests';
 import { getToken } from './api';
 import { BackendError, type Backend } from './backend';
+import { createLocalProp, type LocalProp } from './localProp';
 import { AUTOTEST_LABEL, DEFAULT_AUTOTEST_PRICES, addonOffered, includesAutoTest, includesPlan, kindOf, orderOf, paidPlanRunning } from './plan';
 import { bankOfCard, canReportTransfer, cardAmountRial, cardDigits, fmtCardNumber, holdsCode, isCardNumber, pickCardCode, transferReportError } from './cards';
 import {
@@ -76,6 +77,8 @@ interface Db {
   blog?: BlogPost[];
   /** Uploaded pictures and videos; the files themselves are in IndexedDB (lib/mediaStore). */
   media?: (Omit<AnnouncementMedia, 'url'> & { createdAt: number })[];
+  /** The prop simulator's partner firm, links and clicks (services/localProp). */
+  prop?: LocalProp;
 }
 
 interface StoredBacktest {
@@ -706,6 +709,24 @@ export function sandboxPaymentInfo(paymentId: string): Payment | null {
   return p ? clone(p) : null;
 }
 
+const prop = createLocalProp({
+  store: () => db().prop,
+  setStore: (p) => {
+    db().prop = p;
+  },
+  save,
+  users: () => db().users,
+  me: () => {
+    try {
+      return currentUser();
+    } catch {
+      return null;
+    }
+  },
+  requireAdmin: () => void requireAdmin(),
+  log,
+});
+
 const serverOnly = (): Promise<never> => Promise.reject(new BackendError('unsupported', 'این کار فقط با سرور انجام می‌شود.'));
 
 export const localBackend: Backend = {
@@ -984,7 +1005,11 @@ export const localBackend: Backend = {
     }
   },
 
+  propPartner: prop.propPartner,
+  propClick: prop.propClick,
+  propImpressions: prop.propImpressions,
   admin: {
+    ...prop.admin,
     async stats() {
       requireAdmin();
       const d = db();

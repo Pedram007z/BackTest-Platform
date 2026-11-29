@@ -489,3 +489,23 @@ input[type='range'] {
 .pine-editor .po {
   color: rgb(var(--muted));
 }
+
+/* A prop challenge's report card prints on its own (pages/PropAccountPage). */
+@media print {
+  body:has(.print-area) * {
+    visibility: hidden;
+  }
+  body:has(.print-area) .print-area,
+  body:has(.print-area) .print-area * {
+    visibility: visible;
+  }
+  body:has(.print-area) .print-area {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    box-shadow: none;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

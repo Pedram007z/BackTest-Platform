@@ -9,6 +9,7 @@ import { flushNews, loadNews, syncNews } from './news';
 import { expireStalePayments } from './payments';
 import { buildRouter } from './routes';
 import { flushWorkspaces } from './workspace';
+import { flushProp } from './prop';
 
 loadDb();
 applyAdminLoginFromEnv();
@@ -64,6 +65,7 @@ function shutdown(signal: string) {
     flushNews();
     flushWorkspaces();
     flushBacktests();
+    flushProp();
     flushBlog();
   } finally {
     process.exit(0);

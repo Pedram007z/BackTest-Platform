@@ -146,7 +146,7 @@ export function AdminBacktests() {
   );
 }
 
-const CLOSE_REASON: Record<string, string> = { tp: 'حد سود', sl: 'حد ضرر', manual: 'دستی', session_end: 'پایان جلسه' };
+const CLOSE_REASON: Record<string, string> = { tp: 'حد سود', sl: 'حد ضرر', manual: 'دستی', session_end: 'پایان جلسه', prop: 'قانون پراپ' };
 const ORDER_TYPE: Record<string, string> = { market: 'بازار', limit: 'لیمیت', stop: 'استاپ' };
 const price = (t: SnapshotTrade, p: number | undefined) => (p === undefined ? '—' : fmtPrice(p, SYMBOL_MAP[t.symbol]?.digits ?? 2));
 const Side = ({ side }: { side: 'buy' | 'sell' }) => <Badge tone={side === 'buy' ? 'gain' : 'loss'}>{side === 'buy' ? 'خرید' : 'فروش'}</Badge>;

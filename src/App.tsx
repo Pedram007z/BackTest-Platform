@@ -11,6 +11,9 @@ import Dashboard from './pages/Dashboard';
 import Journal from './pages/Journal';
 import Landing from './pages/Landing';
 import Replay from './pages/Replay';
+import Prop from './pages/Prop';
+import PropNew from './pages/PropNew';
+import PropAccountPage from './pages/PropAccountPage';
 import SandboxPay from './pages/SandboxPay';
 import Sessions from './pages/Sessions';
 import Settings from './pages/Settings';
@@ -21,6 +24,7 @@ import { AdminActivity } from './pages/admin/Activity';
 import AdminLayout from './pages/admin/AdminLayout';
 import { AdminAnnouncements } from './pages/admin/Announcements';
 import { AdminBacktestUser, AdminBacktests } from './pages/admin/Backtests';
+import AdminProp from './pages/admin/Prop';
 import { AdminBlog, AdminBlogEditor } from './pages/admin/Blog';
 import { AdminCards } from './pages/admin/Cards';
 import { AdminDiscounts, AdminGateways, AdminPayments, AdminPlans } from './pages/admin/Commerce';
@@ -143,11 +147,15 @@ export default function App() {
             <Route path="/billing/card" element={<CardPay />} />
             <Route path="/support" element={<Support />} />
             <Route path="/replay/:id" element={<Replay />} />
+            <Route path="/prop" element={<Prop />} />
+            <Route path="/prop/new" element={<PropNew />} />
+            <Route path="/prop/:id" element={<PropAccountPage />} />
           </Route>
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminOverview />} />
             <Route path="users" element={<AdminUsers />} />
             <Route path="backtests" element={<AdminBacktests />} />
+            <Route path="prop" element={<AdminProp />} />
             <Route path="backtests/:userId" element={<AdminBacktestUser />} />
             <Route path="activity" element={<AdminActivity />} />
             <Route path="announcements" element={<AdminAnnouncements />} />

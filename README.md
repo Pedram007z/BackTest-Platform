@@ -50,6 +50,9 @@ single-file preview build (`npm run build:artifact`) keeps routing in memory.
 | `/sessions` | جلسات (Sessions) | Search, filter by status and strategy, sort, edit, delete |
 | `/strategies` | استراتژی‌ها (Strategies) | "Create new strategy" box → name + description modal; each card shows total trades, win rate, average RR, net P&L and an equity chart |
 | `/strategy-tester` | تست خودکار (Pine) | A Pine Script editor and Strategy Tester, as on TradingView (see **Pine Script and the strategy tester** below): write or paste a script, pick a symbol, timeframe and date range, run it on the platform's market data. Indicators show their plots on the chart; strategies also show an overview with the equity curve, a performance summary (all / long / short), the list of trades (CSV export), monthly returns and logs. Strategy results need the paid auto-test add-on |
+| `/prop` | چالش پراپ (Prop challenge) | The prop challenge simulator (see **Prop challenge simulator** below): the user's practice prop accounts with their progress, the partner firm's offer, and how it works |
+| `/prop/new` | خرید آزمایشی | A free "purchase": account size, program (one or two phases, the partner firm's rules, or custom), each rule on or off with its value, symbols, a random or chosen start day |
+| `/prop/:id` | حساب پراپ | The account's phases, figures against each rule, balance curve with the target and the overall limit, trading days; the next phase; the printable report card once it is over |
 | `/checklists` | چک‌لیست‌ها (Checklists) | Centered "create" button → modal with name, add/delete items, and a "required?" switch per item; edit, duplicate, delete |
 | `/journal` | ژورنال (Journal) | Every trade, filterable by session, strategy, symbol and result, with notes per trade |
 | `/analytics` | آنالیز (Analytics) | Net P&L, profit factor, expectancy, max drawdown, cumulative P&L, P&L by symbol, win rate by weekday, long vs short |
@@ -172,6 +175,51 @@ and `src/components/tester/`; tests in `server/test/pine.test.ts`.
   of a running add-on), card-to-card included; admins can set or clear it per user. Rules: `src/services/plan.ts`
   (`hasAutoTest`, `orderOf`); tests: `server/test/autotest.test.ts`. The check is in the app (the tester runs in the
   browser); admins and the hosted demo always have it.
+
+## Prop challenge simulator
+
+«چالش پراپ» in the menu: practice prop-firm accounts traded on the replay with a firm's rules. Code: `src/lib/prop.ts`
+(rules and checking, shared with the server), `src/pages/Prop*.tsx`, `src/components/prop/`, the admin page
+`src/pages/admin/Prop.tsx`, the server's `server/src/prop.ts`; tests in `server/test/prop.test.ts`.
+
+- **Buying** is free and instant: an account (`PropAccount`, a synced collection of the user's data like sessions) and a
+  replay session for its first phase (`Session.propId`). Prop sessions are not listed in «جلسات» and not counted for the
+  free plan's one session. **The free plan has one prop account, ever**: the app offers no delete there, and the server
+  keeps every prop account a user made (`propCreated` on their saved data) and refuses another (403 `plan_limit`), also
+  after a deletion; an admin's deletion gives the place back. Paid plans have no limit and can delete accounts.
+- **Rules**, each on or off: profit target per phase; daily loss (from 17:00 New York, closed and floating, counted from
+  the larger of the day's starting balance and equity, or its balance); maximum overall loss (static from the starting
+  balance, or trailing from the highest equity); floating risk (the open positions' combined floating loss); risk per
+  trade (larger orders are refused, a stop dragged farther stops at the limit); minimum trading days; maximum days per
+  phase. Programs: one phase (10% · 4% daily · 6% trailing), two phases (8% / 5% · 5% · 10% static), the partner's
+  rules (set by the admin), or custom. Rules are fixed once the account is made.
+- **Checking** (`checkPropStep`): every replay step goes through the bars in between (5-minute, 1-minute or 1-second, as
+  the replay fills orders) at each open position's worst price in the bar, as prop firms check equity. The first rule
+  broken fails the account at that bar: the replay stops there, open positions close at that price, pending orders are
+  cancelled. A phase passes when the target is reached in closed profit with the minimum trading days and nothing open
+  (also on a manual close); the next phase starts from the next trading day with a fresh balance. Without a target the
+  trader ends the challenge. Rewinding is off in prop sessions (the store refuses it, the buttons are disabled).
+- **On the chart**: a panel of each rule's use (amber and a warning at 80%), the order ticket refusing too much risk, and
+  a window when the phase ends (failed with the rule and figures, the next phase, or the report card). The report card
+  (`/prop/:id#report`) prints on its own.
+- **The partner firm** (admin: «شبیه‌ساز پراپ ← پراپ همکار و لینک‌ها»): name, logo, address, offer text, discount code, the
+  label shown beside it («همکار ما», «اسپانسر», «پیشنهاد ویژه»), who sees it, its own challenge rules, and where the offer
+  shows: the prop page's banner, the window of a fully passed challenge, a dashboard card for a week after a phase
+  passes, the report card, and (off by default) after a failure. Nothing shows until the admin turns it on with an https
+  address.
+- **Tracking**: in the app the offer's link goes straight to the partner with `utm_*` parameters and a click id
+  (`btl_click`), and the click is recorded (`POST /api/prop/click`, keepalive); campaign links for outside the app
+  (`/go/<slug>` on the API server) record the click and redirect. Where the offer was seen is counted once a day per user
+  and place. The same user on the same link counts once per half hour; no IP address is stored (anonymous repeats are
+  recognised for half an hour by a hash kept in memory). The partner's site can report a purchase with the click id and
+  the secret key (`POST /api/go/conversion {click_id, amount, key}`).
+- **Admin** («شبیه‌ساز پراپ»): accounts made, users, running, passed, clicks; the funnel (made → first trade → phase 1 →
+  passed → clicked the offer) and why accounts failed; every account with search and status filter, its details and
+  deletion; the partner and its links; click statistics (impressions, clicks, click-through rate, unique users,
+  purchases, clicks per day, per link and place, by the users' prop standing, the latest clicks) and a CSV export. The
+  server keeps an index of users' prop accounts (`DATA_DIR/prop/index.json`, refreshed when their data is saved) and the
+  partner, links, clicks and impressions in `DATA_DIR/prop/tracking.json`. The hosted demo keeps them in the browser,
+  with generated accounts and clicks for its sample users.
 
 ## API server (`server/`)
 

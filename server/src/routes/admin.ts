@@ -32,7 +32,8 @@ import { activityList, signOutDevices, userDevices } from '../activity';
 import { adminAnnouncements, deleteAnnouncement, saveAnnouncement, uploadMedia } from '../announcements';
 import { adminPost, adminPosts, deletePost, savePost } from '../blog';
 import { adminBacktestDetail, adminBacktests, adminDeleteSession, dropBacktests } from '../backtests';
-import { dropWorkspace, removeWorkspaceSessions } from '../workspace';
+import { dropWorkspace, readWorkspace, removeWorkspaceProp, removeWorkspaceSessions } from '../workspace';
+import { accountTrades, adminClicksCsv, adminPartner, adminPropOverview, adminPropRow, adminStats, deleteLink, saveLink, savePartner, storePropCopy } from '../prop';
 
 function audit(ctx: Ctx, action: string, target?: string) {
   const d = db();
@@ -682,6 +683,78 @@ export function adminRoutes(r: Router) {
       if (job) audit(ctx, 'توقف دانلود داده‌ی بازار');
       return job;
     }),
+  );
+
+  // ---------- the prop challenge simulator (prop.ts) ----------
+  r.get(
+    '/api/admin/prop/accounts',
+    admin((ctx) => adminPropOverview(ctx.query)),
+  );
+  r.get(
+    '/api/admin/prop/accounts/:userId/:accountId',
+    admin((ctx) => {
+      const row = adminPropRow(ctx.params.userId, ctx.params.accountId);
+      const data = readWorkspace(ctx.params.userId);
+      const account = data?.propAccounts.find((a) => a.id === ctx.params.accountId);
+      if (!data || !account) throw notFound('حساب پیدا نشد.');
+      return { row, account, trades: accountTrades(data, account) };
+    }),
+  );
+  r.delete(
+    '/api/admin/prop/accounts/:userId/:accountId',
+    admin((ctx) => {
+      const u = findUser(ctx.params.userId);
+      const number = removeWorkspaceProp(u.id, ctx.params.accountId);
+      if (number === null) throw notFound('حساب پیدا نشد.');
+      const data = readWorkspace(u.id);
+      if (data) storePropCopy(u.id, data);
+      audit(ctx, 'حذف حساب پراپ کاربر', `${u.name} — ${number}`);
+      return undefined;
+    }),
+  );
+  r.get(
+    '/api/admin/prop/partner',
+    admin(() => adminPartner()),
+  );
+  r.put(
+    '/api/admin/prop/partner',
+    admin((ctx) => {
+      const view = savePartner(ctx.body);
+      audit(ctx, 'تنظیم پراپ همکار', `${view.partner.name || '—'}${view.partner.enabled ? '' : ' (غیرفعال)'}`);
+      return view;
+    }),
+  );
+  r.post(
+    '/api/admin/prop/links',
+    admin((ctx) => {
+      const { view, link } = saveLink(undefined, ctx.body);
+      audit(ctx, 'ساخت لینک پراپ', link.slug);
+      return view;
+    }),
+  );
+  r.put(
+    '/api/admin/prop/links/:id',
+    admin((ctx) => {
+      const { view, link } = saveLink(ctx.params.id, ctx.body);
+      audit(ctx, 'ویرایش لینک پراپ', link.slug);
+      return view;
+    }),
+  );
+  r.delete(
+    '/api/admin/prop/links/:id',
+    admin((ctx) => {
+      const { view, link } = deleteLink(ctx.params.id);
+      audit(ctx, 'حذف لینک پراپ', link.slug);
+      return view;
+    }),
+  );
+  r.get(
+    '/api/admin/prop/stats',
+    admin((ctx) => adminStats(ctx.query)),
+  );
+  r.get(
+    '/api/admin/prop/clicks',
+    admin((ctx) => adminClicksCsv(ctx.query)),
   );
 
   // ---------- users' backtests (the copy their apps sync) ----------

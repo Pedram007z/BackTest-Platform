@@ -2,6 +2,7 @@ import { Award, ChartNoAxesColumn, CircleCheck, Flame, Plus } from 'lucide-react
 import { useMemo, useState, type ReactNode } from 'react';
 import { GradientBars, SymbolBars } from '../components/charts/Charts';
 import { SessionList } from '../components/sessions/SessionList';
+import { PartnerOffer } from '../components/prop/PartnerOffer';
 import { SessionModal } from '../components/sessions/SessionModal';
 import { InfoTip } from '../components/ui/controls';
 import { fmtDayLong, fmtDayShort, localDayKey } from '../lib/calendar';
@@ -48,7 +49,10 @@ export default function Dashboard() {
   const bySymbol = useMemo(() => tradesBySymbol(trades), [trades]);
   const buyPct = trades.length ? (summary.buys / trades.length) * 100 : 50;
 
-  const recent = [...sessions].sort((a, b) => (b.lastOpenedAt ?? b.createdAt) - (a.lastOpenedAt ?? a.createdAt));
+  const recent = sessions.filter((s) => !s.propId).sort((a, b) => (b.lastOpenedAt ?? b.createdAt) - (a.lastOpenedAt ?? a.createdAt));
+  // the partner firm's offer for a week after a prop phase was passed
+  const propAccounts = useStore((s) => s.propAccounts);
+  const passedLately = propAccounts.some((a) => a.phases.some((p) => p.status === 'passed') && Date.now() - a.updatedAt < 7 * 86_400_000);
 
   return (
     <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
@@ -74,6 +78,8 @@ export default function Dashboard() {
           </span>
         </div>
       </header>
+
+      {passedLately && <PartnerOffer placement="dashboard" className="mb-6" />}
 
       {/* Stat grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
