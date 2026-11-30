@@ -1,16 +1,32 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { getSession, type Session as AuthSession } from '../lib/auth';
-import { addDays, keyToMs, localDayKey } from '../lib/calendar';
-import { BAR_MS, SYMBOL_MAP, pointValueUsd, priceAt, roundToTick } from '../lib/market';
+import { DAY_MS, addDays, keyToMs, localDayKey, msToKey } from '../lib/calendar';
+import { BAR_MS, SYMBOL_MAP, pointValueUsd, priceAt, roundToTick, tradingDayStart } from '../lib/market';
 import { closeLots, exitPriceAt, lotsForRisk, sessionCommission, sessionSpread, type FillEvent } from '../lib/trading';
 import { planRewind, simulateTrade, withCheckpoint, type RewindPlan } from '../lib/rewind';
-import type { ChartPane, Checklist, GoToPreset, JournalEntry, LayoutId, NewsFilters, OrderType, Session, Side, Strategy, Trade, UserProfile } from '../lib/types';
+import type { ChartPane, Checklist, GoToPreset, JournalEntry, LayoutId, NewsFilters, OrderType, PineScript, Session, Side, Strategy, Trade, UserProfile } from '../lib/types';
 import { local } from '../lib/storage';
 import { buildSeed, type SeedData } from './seed';
 import type { WorkspaceBase } from '../services/workspace';
 import { DEFAULT_CHART_TZ } from '../lib/timezone';
 import type { ChartStyleOverrides } from '../chart/style';
+import type { ChartPrefs, DrawDefault, IndicatorDefault } from '../services/chartPrefs';
+import {
+  accountStatus,
+  balanceAt,
+  checkPropStep,
+  currentPhase,
+  maxStopDistance,
+  newPhase,
+  phaseOfSession,
+  phasePassed,
+  propNumber,
+  type PropAccount,
+  type PropPhase,
+  type PropProgram,
+  type PropRules,
+} from '../lib/prop';
 
 export const uid = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
@@ -29,6 +45,18 @@ export interface NewSessionInput {
   endDate: string;
   strategyId?: string;
   checklistId?: string;
+}
+
+export interface NewPropInput {
+  size: number;
+  program: PropProgram;
+  programName: string;
+  rules: PropRules;
+  phaseCount: 1 | 2;
+  symbols: string[];
+  startDate: string;
+  /** The last day the market data runs to without a gap. */
+  endDate: string;
 }
 
 export interface PlaceOrderInput {
@@ -66,6 +94,10 @@ interface State {
   dailySeconds: Record<string, number>;
   replayedMs: number;
   goToPresets: GoToPreset[];
+  /** Pine scripts of the strategy tester, newest first. */
+  scripts: PineScript[];
+  /** Prop challenge accounts (lib/prop), newest first. */
+  propAccounts: PropAccount[];
   newsFilters: NewsFilters;
   theme: Theme;
   /** IANA time zone of the chart's axis, the replay clock and Go To. */
@@ -76,6 +108,14 @@ interface State {
   favTools: string[];
   /** TradingView chart: the library's favorites settings (services/workspace TV_FAVORITE_KEYS). */
   tvFavorites: Record<string, string>;
+  /** TradingView chart: the library's other settings (each tool's last style, chart defaults…), by key. */
+  tvSettings: Record<string, string>;
+  /** Built-in chart: each drawing tool's style for new drawings. */
+  drawDefaults: Record<string, DrawDefault>;
+  /** Built-in chart: indicator settings saved as default. */
+  indicatorDefaults: Record<string, IndicatorDefault>;
+  /** The replay chart's own options (services/chartPrefs). */
+  chartPrefs: ChartPrefs;
   sidebarCollapsed: boolean;
   hasDemoData: boolean;
   sync?: SyncMeta;
@@ -85,6 +125,10 @@ interface State {
   setChartStyle: (style: ChartStyleOverrides) => void;
   toggleFavTool: (tool: string) => void;
   setTvFavorite: (key: string, value: string | null) => void;
+  setTvSetting: (key: string, value: string | null) => void;
+  setDrawDefault: (type: string, props: DrawDefault | null) => void;
+  setIndicatorDefault: (type: string, def: IndicatorDefault | null) => void;
+  setChartPrefs: (patch: Partial<ChartPrefs>) => void;
   toggleSidebar: () => void;
   updateUser: (patch: Partial<UserProfile>) => void;
 
@@ -95,6 +139,19 @@ interface State {
   addChecklist: (c: Pick<Checklist, 'name' | 'items'>) => Checklist;
   updateChecklist: (id: string, patch: Partial<Pick<Checklist, 'name' | 'items'>>) => void;
   deleteChecklist: (id: string) => void;
+
+  addScript: (s: Pick<PineScript, 'name' | 'code'>) => PineScript;
+  updateScript: (id: string, patch: Partial<Omit<PineScript, 'id' | 'createdAt'>>) => void;
+  deleteScript: (id: string) => void;
+
+  /** A prop challenge account and the replay session of its first phase (the free plan's limit is checked by the caller). */
+  createPropAccount: (input: NewPropInput) => PropAccount;
+  /** The next phase of an account whose current phase passed: a new session from the next trading day. */
+  startPropPhase: (accountId: string) => PropAccount | null;
+  /** Ends an account that has no profit target (its report card is then shown). */
+  endPropAccount: (accountId: string) => void;
+  /** Removes an account with its sessions and trades (paid plans only: checked by the caller). */
+  deletePropAccount: (accountId: string) => void;
 
   addSession: (input: NewSessionInput) => Session;
   updateSession: (id: string, patch: Partial<Session>) => void;
@@ -149,6 +206,24 @@ function freshData(account: Pick<AuthSession, 'name' | 'demo'> | null): AccountD
 
 const bootSession = getSession();
 
+/** An account's own settings and lists beyond its sample data, as a new account has them. */
+function accountDefaults() {
+  return {
+    goToPresets: [] as GoToPreset[],
+    scripts: [] as PineScript[],
+    propAccounts: [] as PropAccount[],
+    newsFilters: DEFAULT_NEWS_FILTERS,
+    chartTz: DEFAULT_CHART_TZ,
+    chartStyle: {} as ChartStyleOverrides,
+    favTools: [] as string[],
+    tvFavorites: {} as Record<string, string>,
+    tvSettings: {} as Record<string, string>,
+    drawDefaults: {} as Record<string, DrawDefault>,
+    indicatorDefaults: {} as Record<string, IndicatorDefault>,
+    chartPrefs: {} as ChartPrefs,
+  };
+}
+
 /** Follow an explicit theme set by an embedding host, then the system preference; dark otherwise. */
 const initialTheme = (): Theme => {
   const attr = document.documentElement.getAttribute('data-theme');
@@ -186,12 +261,18 @@ export const useStore = create<State>()(
     (set, get) => ({
       ...freshData(bootSession),
       goToPresets: [],
+      scripts: [],
+      propAccounts: [],
       newsFilters: DEFAULT_NEWS_FILTERS,
       theme: initialTheme(),
       chartTz: DEFAULT_CHART_TZ,
       chartStyle: {},
       favTools: [],
       tvFavorites: {},
+      tvSettings: {},
+      drawDefaults: {},
+      indicatorDefaults: {},
+      chartPrefs: {},
       sidebarCollapsed: false,
 
       setTheme: (theme) => set({ theme }),
@@ -205,6 +286,36 @@ export const useStore = create<State>()(
           if (value === null) delete tvFavorites[key];
           else tvFavorites[key] = value;
           return { tvFavorites };
+        }),
+      setTvSetting: (key, value) =>
+        set((s) => {
+          if ((s.tvSettings[key] ?? null) === value) return {};
+          const tvSettings = { ...s.tvSettings };
+          if (value === null) delete tvSettings[key];
+          else tvSettings[key] = value;
+          return { tvSettings };
+        }),
+      setDrawDefault: (type, props) =>
+        set((s) => {
+          if (props === null && !(type in s.drawDefaults)) return {};
+          const drawDefaults = { ...s.drawDefaults };
+          if (props === null) delete drawDefaults[type];
+          else drawDefaults[type] = props;
+          return { drawDefaults };
+        }),
+      setIndicatorDefault: (type, def) =>
+        set((s) => {
+          if (def === null && !(type in s.indicatorDefaults)) return {};
+          const indicatorDefaults = { ...s.indicatorDefaults };
+          if (def === null) delete indicatorDefaults[type];
+          else indicatorDefaults[type] = def;
+          return { indicatorDefaults };
+        }),
+      setChartPrefs: (patch) =>
+        set((s) => {
+          const keys = Object.keys(patch) as (keyof ChartPrefs)[];
+          if (keys.every((k) => JSON.stringify(s.chartPrefs[k]) === JSON.stringify(patch[k]))) return {};
+          return { chartPrefs: { ...s.chartPrefs, ...patch } };
         }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       updateUser: (patch) => set((s) => ({ user: { ...s.user, ...patch } })),
@@ -234,6 +345,62 @@ export const useStore = create<State>()(
           sessions: s.sessions.map((x) => (x.checklistId === id ? { ...x, checklistId: undefined } : x)),
         })),
 
+      createPropAccount: (input) => {
+        const id = uid('prop');
+        const number = propNumber();
+        const cursor = keyToMs(input.startDate);
+        const session = propSession(id, `${number} · فاز ۱`, input.size, input.symbols, cursor, input.endDate);
+        const now = Date.now();
+        const account: PropAccount = {
+          id,
+          number,
+          size: input.size,
+          program: input.program,
+          programName: input.programName,
+          rules: input.rules,
+          phaseCount: input.phaseCount,
+          symbols: input.symbols,
+          phases: [newPhase(session.id, input.size, cursor)],
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((s) => ({ sessions: [session, ...s.sessions], propAccounts: [account, ...s.propAccounts] }));
+        return account;
+      },
+      startPropPhase: (accountId) => {
+        const account = get().propAccounts.find((a) => a.id === accountId);
+        const last = account && currentPhase(account);
+        if (!account || !last || last.status !== 'passed' || account.phases.length >= account.phaseCount) return null;
+        // from the next trading day after the pass
+        const cursor = tradingDayStart(last.endedAt ?? last.startCursor) + DAY_MS;
+        const endDate = get().sessions.find((x) => x.id === last.sessionId)?.endDate ?? msToKey(Date.now() - DAY_MS);
+        const session = propSession(account.id, `${account.number} · فاز ۲`, account.size, account.symbols, cursor, endDate);
+        const next: PropAccount = { ...account, phases: [...account.phases, newPhase(session.id, account.size, cursor)], status: 'active', updatedAt: Date.now() };
+        set((s) => ({ sessions: [session, ...s.sessions], propAccounts: s.propAccounts.map((a) => (a.id === accountId ? next : a)) }));
+        return next;
+      },
+      endPropAccount: (accountId) =>
+        set((s) => ({
+          propAccounts: s.propAccounts.map((a) => {
+            if (a.id !== accountId || a.status !== 'active') return a;
+            const i = a.phases.length - 1;
+            const session = s.sessions.find((x) => x.id === a.phases[i].sessionId);
+            return withPhase(a, i, { ...a.phases[i], status: 'ended', endedAt: session?.cursor ?? a.phases[i].startCursor });
+          }),
+        })),
+      deletePropAccount: (accountId) =>
+        set((s) => {
+          const account = s.propAccounts.find((a) => a.id === accountId);
+          if (!account) return {};
+          const ids = new Set(account.phases.map((p) => p.sessionId));
+          return {
+            propAccounts: s.propAccounts.filter((a) => a.id !== accountId),
+            sessions: s.sessions.filter((x) => !ids.has(x.id)),
+            trades: s.trades.filter((t) => !ids.has(t.sessionId)),
+          };
+        }),
+
       addSession: (input) => {
         const session: Session = {
           id: uid('se'),
@@ -251,10 +418,11 @@ export const useStore = create<State>()(
       },
       updateSession: (id, patch) => set((s) => ({ sessions: s.sessions.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
       deleteSession: (id) =>
-        set((s) => ({
-          sessions: s.sessions.filter((x) => x.id !== id),
-          trades: s.trades.filter((t) => t.sessionId !== id),
-        })),
+        set((s) => {
+          // a prop account's sessions go with the account (deletePropAccount)
+          if (s.sessions.find((x) => x.id === id)?.propId) return {};
+          return { sessions: s.sessions.filter((x) => x.id !== id), trades: s.trades.filter((t) => t.sessionId !== id) };
+        }),
       setLayout: (id, layout, panes) =>
         set((s) => ({
           sessions: s.sessions.map((x) => (x.id === id ? { ...x, layout, panes, activeSymbol: panes[0]?.symbol ?? x.activeSymbol } : x)),
@@ -264,6 +432,13 @@ export const useStore = create<State>()(
         const state = get();
         const session = state.sessions.find((s) => s.id === input.sessionId);
         if (!session) return null;
+        // a prop account takes orders while its phase runs, within its per-trade risk
+        if (session.propId) {
+          const prop = phaseOfSession(state.propAccounts, session.id);
+          if (!prop || prop.phase.status !== 'active') return null;
+          const tr = prop.account.rules.tradeRisk;
+          if (tr.on && input.riskPct > tr.pct + 1e-9) return null;
+        }
         // charts show the bid; buys fill on the ask (bid + the session's spread)
         const spread = sessionSpread(session, input.symbol);
         const commissionPerLot = sessionCommission(session, input.symbol);
@@ -324,7 +499,7 @@ export const useStore = create<State>()(
             s.trades.map((t) => {
             if (t.id !== id || (t.status !== 'open' && t.status !== 'pending')) return t;
             const next = { ...t };
-            if (patch.sl !== undefined) next.sl = roundToTick(t.symbol, patch.sl);
+            if (patch.sl !== undefined) next.sl = roundToTick(t.symbol, propStop(s, t, patch.entry ?? t.entry, patch.sl));
             if (patch.tp !== undefined) next.tp = roundToTick(t.symbol, patch.tp);
             if (patch.entry !== undefined && t.status === 'pending') {
               next.entry = roundToTick(t.symbol, patch.entry);
@@ -347,7 +522,10 @@ export const useStore = create<State>()(
         // a buy closes on the bid, a sell on the ask
         const price = exitPriceAt(trade, priceAt(trade.symbol, session.cursor));
         const next = closeLots(trade, lots ?? trade.lots, price, session.cursor, 'manual');
-        set((s) => afterAction(s, session.id, s.trades.map((t) => (t.id === id ? next : t))));
+        set((s) => {
+          const after = afterAction(s, session.id, s.trades.map((t) => (t.id === id ? next : t)));
+          return { ...after, ...propSettled(s, session, after.trades!) };
+        });
         return next;
       },
 
@@ -366,14 +544,45 @@ export const useStore = create<State>()(
         const state = get();
         const session = state.sessions.find((s) => s.id === sessionId);
         if (!session || nextCursor <= session.cursor) return [];
+        const prop = session.propId ? phaseOfSession(state.propAccounts, sessionId) : null;
+        // a prop phase that has ended does not move on
+        if (session.propId && (!prop || prop.phase.status !== 'active')) return [];
         const from = session.cursor;
-        const events: FillEvent[] = [];
-        const trades = state.trades.map((t) => (t.sessionId === sessionId ? simulateTrade(t, from, nextCursor, events) : t));
+        let to = nextCursor;
+        let events: FillEvent[] = [];
+        const run = (until: number) => {
+          events = [];
+          return state.trades.map((t) => (t.sessionId === sessionId ? simulateTrade(t, from, until, events) : t));
+        };
+        let trades = run(to);
+        let propAccounts = state.propAccounts;
+        if (prop) {
+          const step = checkPropStep(prop.account, prop.index, trades.filter((t) => t.sessionId === sessionId), from, to);
+          let phase: PropPhase = step.phase;
+          const breach = step.breach;
+          if (breach) {
+            // the account fails where the rule broke: the replay stops there, open positions close at that moment
+            if (breach.at < to) {
+              to = Math.max(from, breach.at);
+              trades = run(to);
+            }
+            trades = trades.map((t) => {
+              if (t.sessionId !== sessionId) return t;
+              if (t.status === 'open') return closeLots(t, t.lots, breach.closePrices[t.id] ?? exitPriceAt(t, priceAt(t.symbol, to)), to, 'prop');
+              if (t.status === 'pending') return { ...t, status: 'cancelled' as const, closedAt: Date.now() };
+              return t;
+            });
+          } else if (phasePassed(prop.account, prop.index, trades.filter((t) => t.sessionId === sessionId))) {
+            phase = { ...phase, status: 'passed', endedAt: to };
+          }
+          propAccounts = state.propAccounts.map((a) => (a.id === prop.account.id ? withPhase(a, prop.index, phase) : a));
+        }
 
         set({
           trades,
-          sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, cursor: nextCursor, lastOpenedAt: Date.now() } : s)),
-          replayedMs: state.replayedMs + (nextCursor - from),
+          propAccounts,
+          sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, cursor: to, lastOpenedAt: Date.now() } : s)),
+          replayedMs: state.replayedMs + (to - from),
         });
         return events;
       },
@@ -381,7 +590,8 @@ export const useStore = create<State>()(
       rewind: (sessionId, target) => {
         const state = get();
         const session = state.sessions.find((s) => s.id === sessionId);
-        if (!session) return null;
+        // a prop challenge never goes back
+        if (!session || session.propId) return null;
         const plan = planRewind(session, state.trades, target);
         if (!plan) return null;
         const after = new Map(plan.trades.map((t) => [t.id, t]));
@@ -405,6 +615,15 @@ export const useStore = create<State>()(
       deleteGoToPreset: (id) => set((s) => ({ goToPresets: s.goToPresets.filter((g) => g.id !== id) })),
       setNewsFilters: (patch) => set((s) => ({ newsFilters: { ...s.newsFilters, ...patch } })),
 
+      addScript: (input) => {
+        const now = Date.now();
+        const script: PineScript = { id: uid('pine'), name: input.name, code: input.code, createdAt: now, updatedAt: now };
+        set((s) => ({ scripts: [script, ...s.scripts] }));
+        return script;
+      },
+      updateScript: (id, patch) => set((s) => ({ scripts: s.scripts.map((x) => (x.id === id ? { ...x, ...patch, updatedAt: patch.code !== undefined || patch.name !== undefined ? Date.now() : x.updatedAt } : x)) })),
+      deleteScript: (id) => set((s) => ({ scripts: s.scripts.filter((x) => x.id !== id) })),
+
       addPracticeSeconds: (seconds) =>
         set((s) => {
           const day = localDayKey();
@@ -417,6 +636,8 @@ export const useStore = create<State>()(
           checklists: [],
           sessions: [],
           trades: [],
+          scripts: [],
+          propAccounts: [],
           dailySeconds: {},
           replayedMs: 0,
           hasDemoData: false,
@@ -428,8 +649,9 @@ export const useStore = create<State>()(
       name: storeKey(bootSession?.userId),
       storage: createJSONStorage(() => local),
       version: STORE_VERSION,
-      // an account's sync state comes only from its own saved data (never left over from another account)
-      merge: (persisted, current) => ({ ...current, ...(persisted as Partial<State>), sync: (persisted as Partial<State> | undefined)?.sync }),
+      // an account's fields come only from its own saved data (never left over from another account):
+      // what an older copy does not have gets its default, and so does the sync state
+      merge: (persisted, current) => ({ ...current, ...accountDefaults(), ...(persisted as Partial<State>), sync: (persisted as Partial<State> | undefined)?.sync }),
       migrate: (persisted: any, version) => {
         if (!persisted) return persisted;
         if (version < 3) {
@@ -463,6 +685,54 @@ function afterAction(s: State, sessionId: string | undefined, trades: Trade[]): 
       return { ...x, checkpoints: withCheckpoint(x, trades) };
     }),
   };
+}
+
+/** A replay session for a prop phase: the account's symbols, starting at `cursor`, running to the data's end. */
+function propSession(propId: string, name: string, balance: number, symbols: string[], cursor: number, endDate: string): Session {
+  return {
+    id: uid('se'),
+    name,
+    balance,
+    symbols,
+    startDate: msToKey(cursor),
+    endDate,
+    notes: '',
+    cursor,
+    timeframe: '15m',
+    activeSymbol: symbols[0],
+    layout: '1',
+    panes: [{ symbol: symbols[0], timeframe: '15m' }],
+    createdAt: Date.now(),
+    propId,
+  };
+}
+
+/** The account with one phase replaced (its status follows the phases). */
+function withPhase(a: PropAccount, index: number, phase: PropPhase): PropAccount {
+  const phases = a.phases.map((p, i) => (i === index ? phase : p));
+  return { ...a, phases, status: accountStatus({ phases, phaseCount: a.phaseCount }), updatedAt: Date.now() };
+}
+
+/** After a position was closed by hand in a prop session: the phase passes once its target is reached. */
+function propSettled(s: State, session: Session, trades: Trade[]): Partial<State> {
+  if (!session.propId) return {};
+  const prop = phaseOfSession(s.propAccounts, session.id);
+  if (!prop || prop.phase.status !== 'active') return {};
+  if (!phasePassed(prop.account, prop.index, trades.filter((t) => t.sessionId === session.id))) return {};
+  return { propAccounts: s.propAccounts.map((a) => (a.id === prop.account.id ? withPhase(a, prop.index, { ...prop.phase, status: 'passed', endedAt: session.cursor }) : a)) };
+}
+
+/** A stop moved in a prop session: kept within the per-trade risk (farther stops stop at the limit). */
+function propStop(s: State, t: Trade, entry: number, sl: number): number {
+  const session = s.sessions.find((x) => x.id === t.sessionId);
+  if (!session?.propId) return sl;
+  const prop = phaseOfSession(s.propAccounts, session.id);
+  if (!prop) return sl;
+  const balance = balanceAt(prop.phase.initial, s.trades.filter((x) => x.sessionId === session.id));
+  const max = maxStopDistance(prop.account, balance, t.pointValue, t.lots);
+  if (Math.abs(entry - sl) <= max) return sl;
+  toast(`حد ضرر تا سقف ریسک هر معامله (${prop.account.rules.tradeRisk.pct}٪) جابه‌جا شد`, 'info');
+  return t.side === 'buy' ? entry - max : entry + max;
 }
 
 function sessionBalanceOf(session: Session, trades: Trade[]): number {
@@ -518,7 +788,6 @@ export const useUi = create<UiState>((set) => ({
 export function switchAccount(account: Pick<AuthSession, 'userId' | 'name' | 'demo'> | null) {
   const key = storeKey(account?.userId);
   const { theme, sidebarCollapsed } = useStore.getState();
-  useStore.persist.setOptions({ name: key });
   let raw = local.getItem(key);
   // Data saved before accounts existed belongs to the demo account.
   if (!raw && account?.demo) {
@@ -529,21 +798,13 @@ export function switchAccount(account: Pick<AuthSession, 'userId' | 'name' | 'de
       raw = legacy;
     }
   }
-  if (raw) {
-    // fields an older saved copy does not have must not keep the previous account's values
-    useStore.setState({ favTools: [], tvFavorites: {} });
-    void useStore.persist.rehydrate();
-  } else
-    useStore.setState({
-      ...freshData(account),
-      goToPresets: [],
-      newsFilters: DEFAULT_NEWS_FILTERS,
-      chartTz: DEFAULT_CHART_TZ,
-      chartStyle: {},
-      favTools: [],
-      tvFavorites: {},
-      theme,
-      sidebarCollapsed,
-      sync: undefined,
-    });
+  // Nothing may be set between pointing the store at the account's key and loading it: every setState
+  // saves the whole store under the current key, which would put the previous account's (or the
+  // guest's) data in place of this one's. (It did: after signing out and in, the account's copy here was
+  // replaced by the guest's sample data or by settings cleared on the way, and the sync then sent that
+  // to the server.)
+  // Fields an older saved copy does not have get their defaults (`merge`), never the previous account's.
+  useStore.persist.setOptions({ name: key });
+  if (raw) void useStore.persist.rehydrate();
+  else useStore.setState({ ...freshData(account), ...accountDefaults(), theme, sidebarCollapsed, sync: undefined });
 }

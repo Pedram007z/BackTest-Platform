@@ -298,6 +298,12 @@ export function nyOffsetMs(t: number): number {
 
 /** Moves 17:00 New York to 00:00, so New York trading days line up with whole days. */
 const sessionShift = (t: number) => nyOffsetMs(t) + 7 * HOUR_MS;
+
+/** When the trading day containing `t` began: 17:00 New York (as forex, metals and indices count their days). */
+export function tradingDayStart(t: number): number {
+  const shift = sessionShift(t);
+  return Math.floor((t + shift) / DAY_MS) * DAY_MS - shift;
+}
 const closesAtNy = (sym: SymbolInfo, tf: Timeframe) => !sym.weekends && TF_MS[tf] >= 4 * HOUR_MS;
 
 /**

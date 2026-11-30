@@ -49,17 +49,21 @@ single-file preview build (`npm run build:artifact`) keeps routing in memory.
 | `/dashboard` | داشبورد (Dashboard) | Name and today's Jalali date, practice streak, time invested, historical time replayed, time invested by day, trades taken with the buy/sell ratio bar, overall win rate, win rate by day, trades by symbol, recent sessions with pagination, new-session modal |
 | `/sessions` | جلسات (Sessions) | Search, filter by status and strategy, sort, edit, delete |
 | `/strategies` | استراتژی‌ها (Strategies) | "Create new strategy" box → name + description modal; each card shows total trades, win rate, average RR, net P&L and an equity chart |
+| `/strategy-tester` | تست خودکار (Pine) | A Pine Script editor and Strategy Tester, as on TradingView (see **Pine Script and the strategy tester** below): write or paste a script, pick a symbol, timeframe and date range, run it on the platform's market data. Indicators show their plots on the chart; strategies also show an overview with the equity curve, a performance summary (all / long / short), the list of trades (CSV export), monthly returns and logs. Strategy results need the paid auto-test add-on |
+| `/prop` | چالش پراپ (Prop challenge) | The prop challenge simulator (see **Prop challenge simulator** below): the user's practice prop accounts with their progress, the partner firm's offer, and how it works |
+| `/prop/new` | خرید آزمایشی | A free "purchase": account size, program (one or two phases, the partner firm's rules, or custom), each rule on or off with its value, symbols, a random or chosen start day |
+| `/prop/:id` | حساب پراپ | The account's phases, figures against each rule, balance curve with the target and the overall limit, trading days; the next phase; the printable report card once it is over |
 | `/checklists` | چک‌لیست‌ها (Checklists) | Centered "create" button → modal with name, add/delete items, and a "required?" switch per item; edit, duplicate, delete |
 | `/journal` | ژورنال (Journal) | Every trade, filterable by session, strategy, symbol and result, with notes per trade |
 | `/analytics` | آنالیز (Analytics) | Net P&L, profit factor, expectancy, max drawdown, cumulative P&L, P&L by symbol, win rate by weekday, long vs short |
 | `/settings` | تنظیمات حساب (Account) | Name, profile picture upload, subscription renewal, theme, clear data or restore the sample data |
 | `/login` | ورود / ثبت‌نام | Phone number → SMS code (5 digits by default); new numbers also give their name. Candlestick chart on the left half |
-| `/billing` | اشتراک و پرداخت | Plans, discount codes, payment method (a bank gateway or card to card), payment history; the bank sends the user back here with the result |
+| `/billing` | اشتراک و پرداخت | Plans, the auto-test add-on (with the plan, alone for a running paid plan, or none), discount codes (on the whole order), payment method (a bank gateway or card to card), payment history; the bank sends the user back here with the result. `?addon=1` (from the tester's lock) picks the add-on |
 | `/billing/card` | پرداخت کارت به کارت | The card, its holder's name and the exact amount in rial (with this payment's own last three digits), a countdown, and «واریز کردم» (I have paid) |
 | `/support` | پشتیبانی | Tickets with replies from the admins |
 | `/k/<key>` | ورود به پنل مدیریت | The admin sign-in page (username and password) at a secret address: the key is `ADMIN_LOGIN_KEY` on the server (make-admin.sh sets it), checked by the server before the page shows. Any other key, `/admin` while signed out, and the old `/admin/login` lead to the home page |
 | `/admin/*` | پنل مدیریت | Overview, users (search, change a user's mobile number, ban, plan changes, admin role, last IP), users' backtests (each user's sessions, analytics, equity curve, open positions, pending orders and closed trades with entry and exit prices and times; delete a session), sign-ins and sign-outs with IP address and device (sign a user out of one device or all), announcements (a popup with a picture or video on the website and/or the dashboard), blog (posts in Markdown with a toolbar and preview, cover picture, address, search-result title and description, tags, scheduled publishing, an SEO checklist), plans, transactions and refunds, discount codes (optionally for a customer's first purchase only), gateways (with connection test), card to card (cards, settings, confirming transfers), SMS (provider, test, bulk messages, log), tickets, economic calendar sync, symbols and market data sources, site settings, audit log |
-| `/replay/:id` | Chart (Play button) | Candlestick replay with play/pause, step, speed and a skip-a-day button; step back and rewind to a candle picked on the chart (never before the session's start, see **Rewind**); 1s–1D timeframes; Buy/Sell opens a long or short position tool whose entry, stop (SL) and target (TP) lines are dragged on the chart (risk %, lots and R:R follow); SL/TP filled automatically as candles advance; a session checklist must have its required items ticked before an order goes through. Drawing tools on the chart's left side and indicators come from TradingView when its library is installed, otherwise from the built-in chart (below) |
+| `/replay/:id` | Chart (Play button) | Candlestick replay with play/pause, step, speed and a skip-a-day button; step back and rewind to a candle picked on the chart (never before the session's start, see **Rewind**); 1s–1D timeframes; Buy/Sell opens a long or short position tool whose entry, stop (SL) and target (TP) lines are dragged on the chart (risk %, lots and R:R follow); SL/TP filled automatically as candles advance; a session checklist must have its required items ticked before an order goes through. Drawing tools on the chart's left side and indicators come from TradingView when its library is installed, otherwise from the built-in chart (below), which also runs the user's own Pine Script indicators |
 
 ### Session row
 The Play button opens the chart. The chevron expands a summary: an equity curve, monthly performance for the last 3 months (USD) and daily performance for the last 6 days.
@@ -83,11 +87,139 @@ The menu items, then Account Settings, then the profile picture, current subscri
 - **Time zone**: the button under the chart (beside «پوزیشن‌ها») picks the chart's time zone from every IANA zone the browser knows, searchable by city, zone name or offset. The built-in chart's time axis and crosshair, the TradingView chart, the clock above the chart, «برو به», the calendar panel and the positions list all follow it; daily and longer candles keep their trading date. It is saved with the account and synced to the user's other devices. Code: `src/lib/timezone.ts`, `src/components/replay/TimezoneMenu.tsx`.
 - Time invested counts 15-second ticks while the chart page is visible. Historical time replayed is the market time you have stepped through.
 - **Built-in chart** (when the TradingView library is not installed, or chosen in the chart settings): TradingView's drawing tools on the left toolbar, in its groups: lines and channels (trend line, ray, info and extended lines, trend angle, horizontal and vertical lines, cross line, parallel, regression, flat and disjoint channels, four pitchforks), Gann and Fibonacci (retracement, trend-based extension, channel, time zone, speed-resistance fan and arcs, trend-based time, circles, spiral, wedge, pitchfan, Gann box, Gann square fixed and free, Gann fan), patterns (XABCD, Cypher, head and shoulders, ABCD, triangle, three drives, five Elliott waves, cyclic lines, time cycles, sine line), prediction and measurement (long and short position, forecast, bars pattern, ghost feed, projection, price, date and date-and-price range), shapes (brush, highlighter, arrows, rectangle, rotated rectangle, path, circle, ellipse, polyline, triangle, arc, curves) and text and notes. Double-clicking a drawing (or the gear on its floating bar) opens a TradingView-style settings window: **Style** (colours, width, line style, background, extend, labels and each tool's own options), a **level editor** for the Fibonacci, Gann, pitchfork and pitchfan tools (each level on/off, its value, colour and line style; add, remove and reset levels; Gann Box price and time levels separately), **Text**, **Coordinates** (each point's price and time, in the chart's time zone) and **Visibility** (per timeframe group), with a template menu that saves a tool's style as the default for new drawings. As on TradingView, a drawing is grabbed only by its lines and edges (a 12 px band along them): inside a box, a range, a zone of the position tool or a filled shape, the pointer stays the chart's (its crosshair with the price and time labels, and a press there scrolls the chart), and over an edge, a handle or while a drawing moves the crosshair and its labels follow the pointer too; texts, notes, icons, flags and bars patterns are grabbed anywhere on them. Drawings can be cloned (Alt-drag, Ctrl+C/Ctrl+V), layered, locked, hidden and listed; undo (Ctrl+Z) and redo (Ctrl+Y) cover settings changes too. The chart also has indicators (moving average, EMA, Bollinger Bands, Donchian channels, RSI, MACD, stochastic, ATR, trading sessions) with their own settings. Indicator values use only the candles already shown. Drawings (per symbol) and indicators are kept per session and chart pane in the browser. Code: `src/chart/lwDrawings.ts`, `src/chart/draw/` (each tool family's geometry), `lwIndicators.ts`, `indicators.ts`, `src/components/replay/ChartTools.tsx`, `DrawingSettings.tsx`.
-- **Favorite drawing tools** (both chart engines), as on TradingView: in a drawing group's menu, the star beside a tool adds it to the favorites; the starred tools appear in one floating row over the chart, dragged by its handle, and a click there picks the tool. The star button in the left toolbar shows or hides the row. The starred tools belong to the account (synced to the user's other devices); where the row sits is kept in the browser. On the TradingView chart this is the library's own star and favorites toolbar (`items_favoriting`, kept through a `settings_adapter` that stores only its favorites settings); on the built-in chart a right click on a tool in the row removes it. Code: `src/components/replay/FavoritesBar.tsx`, `ChartTools.tsx`, `src/chart/tvEngine.ts`.
+- **Favorite drawing tools** (both chart engines), as on TradingView: in a drawing group's menu, the star beside a tool adds it to the favorites; the starred tools appear in one floating row over the chart, dragged by its handle, and a click there picks the tool. The star button in the left toolbar shows or hides the row. The starred tools and where the row sits belong to the account (synced to the user's other devices). On the TradingView chart this is the library's own star and favorites toolbar (`items_favoriting`, kept through the `settings_adapter`, see below); on the built-in chart a right click on a tool in the row removes it. Code: `src/components/replay/FavoritesBar.tsx`, `ChartTools.tsx`, `src/chart/tvEngine.ts`.
+- **Chart and tool settings belong to the account**, kept on the server with the rest of its data, so they are the same after signing out and in and on every device (`src/services/chartPrefs.ts`, checked by the server like the other preferences):
+  - TradingView chart: every setting the library stores through its `settings_adapter` (each drawing tool's last style, the chart settings' defaults, its dialogs) in `tvSettings`, its favorites in `tvFavorites`. Colours changed in the library's own chart settings dialog are read from the saved layout and copied into the chart colours (`chartStyle`, `src/chart/tvLook.ts`), so the colours applied when a chart opens are the ones the user picked there, on every pane and on the built-in chart too.
+  - Built-in chart: as on TradingView, a drawing's style the user changes becomes its tool's style for the next drawings («قالب ← ذخیره به‌عنوان پیش‌فرض» does it at once, «بازگشت به تنظیمات اولیه» goes back to the factory style) (`drawDefaults`); indicators have the same «قالب» menu in their settings, built-in, sessions and Pine ones (`indicatorDefaults`, `src/chart/indicatorDefaults.ts`).
+  - The replay chart's options (`chartPrefs`): magnet, stay in drawing mode, lock and hide all drawings, each toolbar group's last tool, where the favorites and replay bars sit, replay speed, risk per order, closed trades on the chart, the chart engine, and the strategy tester's last script and range.
+  - Settings browsers kept for themselves before (drawing templates, risk, engine, the favorites bar, the tester's range) move to the first account that opens the chart there (`src/services/legacyPrefs.ts`).
+  - Switching accounts (signing out and in) loads the account's own saved copy without writing anything first (`switchAccount` in `src/store/useStore.ts`): before, the previous copy was written over it, so cleared settings (starred tools, TradingView favorites, Pine scripts) or the guest's sample data replaced the account's and were synced to the server.
 - **Sessions indicator** («سشن‌های معاملاتی (سقف و کف)» in the built-in chart's indicators, "Sessions (High / Low)" in TradingView's): four sessions (Sydney, Tokyo, London and New York at first, Sydney off), each with its own on/off switch, name, start and end time, time zone and colour; times are on the session's own clock, so London and New York follow their daylight saving, and an end at or before the start runs past midnight. For every day it draws a box from the session's first candle to its last, its top and bottom at the session's high and low, with the session's name. It uses only the candles the replay has shown: a session still running ends at the cursor with its high and low so far, and a session cut off at the start of the loaded history is not drawn. Shown on 1-hour and shorter timeframes. On TradingView the settings are the indicator's own dialog and the boxes are locked rectangles attached to it (hidden and removed with it, never saved with the drawings). Code: `src/chart/sessions.ts` (the calculation, tested in `server/test/sessions.test.ts`), `lwSessions.ts`, `tvSessions.ts`, `src/components/replay/SessionsSettings.tsx`.
 - **Rewind** (the playback bar, both chart engines): the step-back button (or ←) removes the last candle, and the scissors pick a candle on the chart, as TradingView's «Select bar»: a dashed line marks the candle under the pointer and the later candles are dimmed (the chart still scrolls and zooms; Esc cancels). The replay goes back to the end of that candle and plays on from there, one candle at a time. Never before the session's start date. The session goes back to how it was at that moment: orders placed after it are removed (with their journals), and the others return to their state then: open or pending again, with the stop and target they had, partial and manual closes undone. When that changes anything, a dialog asks first. How: after every order action (place, change, close, cancel, delete) the session keeps a checkpoint with the cursor and its open, pending and still-followed trades; a rewind takes the last one at or before its target and replays the bars from there with the forward replay's rules. Trades from before this feature, or older than the 300 checkpoints a session keeps, stay as they are. Code: `src/lib/rewind.ts`, the store's `rewind`, `pickTime` in both engines.
 - **«برو به» while maximized**: «بزرگ‌نمایی» hides the bar above the chart; «برو به» and the replay clock then sit in the bar under the chart, beside «خروج از بزرگ‌نمایی», and the list opens upward.
 - **Navigation buttons** (both chart engines): zoom out, zoom in, scroll back, scroll forward and reset at the bottom of the chart, as on TradingView. They show while the pointer is over the chart (always on phones and tablets), and holding a button repeats it. Reset loads the candles again, returns to the starting view and fits the price scale: the fix when the chart is squashed, stretched or scrolled away. The buttons keep clear of the floating replay bar (TradingView's own buttons, which sat under it, are turned off). Code: `src/chart/navButtons.ts`.
+
+## Pine Script and the strategy tester
+
+The tester runs TradingView Pine Script (version 5 and 6, and most version 4 scripts) in the browser,
+on the same market data as the replay. Code: `src/pine/` (the engine, no dependencies), `src/pages/StrategyTester.tsx`
+and `src/components/tester/`; tests in `server/test/pine.test.ts`.
+
+- **Language** (`lexer.ts`, `parser.ts`, `compile.ts`, `core.ts`): Pine's layout (4-space blocks, wrapped lines),
+  declarations with `var` / `varip` and types, `:=` and `+=` …, tuples, `if` / `else if`, `switch`, `for … to … by`,
+  `for … in`, `while`, `break` / `continue`, functions (one line or a block, default arguments), `method`, user types
+  (`type`, `.new`, fields), history `x[n]` on variables and any expression. The code is compiled into closures that run
+  once per bar; every call of a user function and of a `ta.*` function keeps its own history at its place in the code,
+  as in Pine. Errors are in Persian with the line (and the bar, at run time); the editor checks the syntax while typing.
+- **Library** (`lib/`): over 50 `ta.*` functions (moving averages, RSI, MACD, ATR, Bollinger and Keltner, stochastic,
+  DMI/ADX, Supertrend, Parabolic SAR, pivots, crossovers, `barssince`, `valuewhen`, …; `ta.ema` starts from the first
+  value and `ta.rma` from an SMA, as the Pine reference describes them), `math.*`, `str.*`, `color.*`, `array.*`,
+  `map.*`, time functions and sessions (`time(tf, "0930-1600", tz)`, `timestamp`, `hour(time, tz)`), `input.*`
+  (shown in the settings dialog), `plot` / `plotshape` / `plotchar` / `plotarrow` / `hline` / `bgcolor` / `barcolor`,
+  `label.new`, `log.*`, and `request.security` on higher (or lower) timeframes and other symbols of the site, without
+  look-ahead unless `barmerge.lookahead_on`. Version 4 names (`sma()`, `security()`, `study()`, `when =`) are accepted.
+  `line.new`, `box.new` and `fill()` are drawn (see **Drawing** below). Not supported: `import`, other `request.*`,
+  drawing `table` (it runs, nothing is shown). The data has no volume: `volume` and volume-based functions are na.
+- **Broker emulator** (`broker.ts`, `report.ts`), as TradingView's Strategy Tester by default: the script runs at each
+  bar's close; market orders fill at the next bar's open (with `process_orders_on_close`, at the close); inside a bar
+  price goes open → nearer extreme → other extreme → close, or through the bar's 5-minute bars with the **bar
+  magnifier**; stops and limits fill where the path reaches them (at the open on a gap), order prices are rounded to the
+  tick, stops and market orders get the slippage. `strategy.entry` (reversal, pyramiding, OCA), `strategy.order`,
+  `strategy.exit` (limit / stop / profit / loss in ticks / trailing stop, `qty_percent`, before or after the entry
+  fills), `strategy.close`, `close_all`, `cancel`, the `strategy.*` variables and `closedtrades.*` / `opentrades.*`.
+  Quantities are in units (1 forex lot = 100,000 units) and P&L is in USD (crosses converted at the quote currency's
+  USD rate). The report: net profit, gross profit and loss, max drawdown and run-up (intrabar), buy & hold, Sharpe and
+  Sortino (monthly), profit factor, win rate, average and largest trades, bars in trades, for all trades, longs and
+  shorts.
+- **Running**: the page loads the range's 5-minute bars (`ensureRange`, or the demo's sample prices), builds the
+  chosen timeframe with the replay's candle rules (`bars.ts`), and runs the script in a Web Worker (`worker.ts`; on the
+  page where a worker cannot start). Ranges are capped per timeframe (3 months on 5-minute charts up to 10 years on
+  daily). The strategy tester's properties (capital, order size, commission, slippage, pyramiding, bar magnifier,
+  orders on close) override `strategy(…)`.
+- **On the replay chart** (the built-in chart): the Indicators dialog lists the user's scripts under «اندیکاتورهای من
+  (Pine Script)», and «اندیکاتور جدید با کد» opens an editor to write or paste one, saved to the scripts and added to the
+  chart. A Pine indicator (`IndicatorConfig.type: 'pine'`, the script's id and input values, kept with the chart's
+  layout) runs over the candles the replay has shown (the last 5,000 at most) and again at every step, so it never sees
+  later candles; `request.security` reads the chart symbol's other timeframes up to the replay position. Its plots
+  (line, step, histogram, area, circles), horizontal lines, background colours and shapes are drawn in the candles' pane
+  (`overlay = true`) or a pane of its own, with a legend row (values at the crosshair, hide, settings, remove); the
+  settings window edits its inputs and its code, and an edited script redraws everywhere it is used. A strategy added
+  this way shows only its plots. Code: `src/pine/chart.ts`, `src/chart/lwIndicators.ts`,
+  `src/components/replay/PineIndicator.tsx`; tests in `server/test/pine-chart.test.ts`. The TradingView library chart
+  keeps its own indicators.
+- **Ready-made indicators** (`src/pine/library/`): 52 indicators written in Pine Script, listed by group in the chart's
+  Indicators dialog after the basic ones, searchable in Persian or English, each with its inputs in the settings window
+  (and «کپی کد در اسکریپت‌های من» to change one). Trend: MA ribbon, WMA, HMA, DEMA, TEMA, ALMA, KAMA, Ichimoku,
+  Supertrend, Parabolic SAR, Keltner, linear regression channel, envelope, ADX/DMI, Aroon. Momentum: Stochastic RSI,
+  CCI, Williams %R, momentum, ROC, Awesome Oscillator, TSI, Ultimate Oscillator, Fisher, TRIX, RSI and MACD divergences.
+  Volatility: Squeeze Momentum, Bollinger %B and bandwidth, Chandelier Exit, ADR, ATR bands, historical volatility,
+  standard deviation. Levels: pivot points (traditional, Fibonacci, Woodie, Camarilla; daily, weekly, monthly),
+  previous day / week / month high and low, daily / weekly / New York midnight opens, ZigZag, fractals, automatic
+  support / resistance, automatic Fibonacci, round numbers, period separators. Smart money / ICT: fair value gaps,
+  order blocks, BOS / CHoCH, equal highs / lows, premium / discount, ICT killzones, opening range, candlestick patterns.
+  Volume-based ones are left out (the data has no volume). Daily, weekly and monthly periods (`timeframe.change`,
+  `time`) follow the market's trading day: 17:00 New York for forex, metals, energy and indices. Tests:
+  `server/test/pine-library.test.ts` runs every one in the tester and on a replay chart.
+- **Drawing**: `fill()` between plots or hlines, `line.new` and `box.new` (with their setters; as on TradingView only the
+  newest `max_lines_count` / `max_boxes_count` / `max_labels_count` stay, 50 by default) are drawn by a series primitive
+  (`src/chart/pineDraw.ts`) on the tester chart and the replay chart, under the candles for fills and boxes; plots moved
+  forward (Ichimoku's cloud) reach into the chart's empty future bars; `linebr` plots break at na values.
+- **Scripts** are the account's data (`scripts` in the store and in `services/workspace`), synced to the server and
+  the user's other devices like strategies, with their input values and properties. Templates: `src/pine/samples.ts`.
+- **The auto-test add-on**: writing scripts and running indicators is open to every account; a strategy's results
+  (report, trades, equity, the fills on the chart) need the add-on. Each plan has its own add-on price
+  (`Plan.autoTestToman`, set in the admin panel's plans; 0 = not offered; 290,000 / 790,000 / 2,490,000 toman by
+  default for the monthly, 3-month and yearly plans, filled into older databases). Checkout takes `autoTest: true`
+  (plan + add-on, one payment) or `addonOnly: true` (the add-on alone, for an account with a running paid plan); a
+  discount code applies to the whole order. A paid order extends `AccountUser.autoTestEndsAt` by the plan's days (on top
+  of a running add-on), card-to-card included; admins can set or clear it per user. Rules: `src/services/plan.ts`
+  (`hasAutoTest`, `orderOf`); tests: `server/test/autotest.test.ts`. The check is in the app (the tester runs in the
+  browser); admins and the hosted demo always have it.
+
+## Prop challenge simulator
+
+«چالش پراپ» in the menu: practice prop-firm accounts traded on the replay with a firm's rules. Code: `src/lib/prop.ts`
+(rules and checking, shared with the server), `src/pages/Prop*.tsx`, `src/components/prop/`, the admin page
+`src/pages/admin/Prop.tsx`, the server's `server/src/prop.ts`; tests in `server/test/prop.test.ts`.
+
+- **Buying** is free and instant: an account (`PropAccount`, a synced collection of the user's data like sessions) and a
+  replay session for its first phase (`Session.propId`). Prop sessions are not listed in «جلسات» and not counted for the
+  free plan's one session. **The free plan has one prop account, ever**: the app offers no delete there, and the server
+  keeps every prop account a user made (`propCreated` on their saved data) and refuses another (403 `plan_limit`), also
+  after a deletion; an admin's deletion gives the place back. Paid plans have no limit and can delete accounts.
+- **Rules**, each on or off: profit target per phase; daily loss (from 17:00 New York, closed and floating, counted from
+  the larger of the day's starting balance and equity, or its balance); maximum overall loss (static from the starting
+  balance, or trailing from the highest equity); floating risk (the open positions' combined floating loss); risk per
+  trade (larger orders are refused, a stop dragged farther stops at the limit); minimum trading days; maximum days per
+  phase. Programs: one phase (10% · 4% daily · 6% trailing), two phases (8% / 5% · 5% · 10% static), the partner's
+  rules (set by the admin), or custom. Rules are fixed once the account is made.
+- **Checking** (`checkPropStep`): every replay step goes through the bars in between (5-minute, 1-minute or 1-second, as
+  the replay fills orders) at each open position's worst price in the bar, as prop firms check equity. The first rule
+  broken fails the account at that bar: the replay stops there, open positions close at that price, pending orders are
+  cancelled. A phase passes when the target is reached in closed profit with the minimum trading days and nothing open
+  (also on a manual close); the next phase starts from the next trading day with a fresh balance. Without a target the
+  trader ends the challenge. Rewinding is off in prop sessions (the store refuses it, the buttons are disabled).
+- **On the chart**: a panel of each rule's use (amber and a warning at 80%), the order ticket refusing too much risk, and
+  a window when the phase ends (failed with the rule and figures, the next phase, or the report card). The report card
+  (`/prop/:id#report`) prints on its own.
+- **The partner firm** (admin: «شبیه‌ساز پراپ ← پراپ همکار و لینک‌ها»): name, logo, address, offer text, discount code, the
+  label shown beside it («همکار ما», «اسپانسر», «پیشنهاد ویژه»), who sees it, its own challenge rules, and where the offer
+  shows: the prop page's banner, the window of a fully passed challenge, a dashboard card for a week after a phase
+  passes, the report card, and (off by default) after a failure. Nothing shows until the admin turns it on with an https
+  address.
+- **Tracking**: in the app the offer's link goes straight to the partner with `utm_*` parameters and a click id
+  (`btl_click`), and the click is recorded (`POST /api/prop/click`, keepalive); campaign links for outside the app
+  (`/go/<slug>` on the API server) record the click and redirect. Where the offer was seen is counted once a day per user
+  and place. The same user on the same link counts once per half hour; no IP address is stored (anonymous repeats are
+  recognised for half an hour by a hash kept in memory). The partner's site can report a purchase with the click id and
+  the secret key (`POST /api/go/conversion {click_id, amount, key}`).
+- **Admin** («شبیه‌ساز پراپ»): accounts made, users, running, passed, clicks; the funnel (made → first trade → phase 1 →
+  passed → clicked the offer) and why accounts failed; every account with search and status filter, its details and
+  deletion; the partner and its links; click statistics (impressions, clicks, click-through rate, unique users,
+  purchases, clicks per day, per link and place, by the users' prop standing, the latest clicks) and a CSV export. The
+  server keeps an index of users' prop accounts (`DATA_DIR/prop/index.json`, refreshed when their data is saved) and the
+  partner, links, clicks and impressions in `DATA_DIR/prop/tracking.json`. The hosted demo keeps them in the browser,
+  with generated accounts and clicks for its sample users.
 
 ## API server (`server/`)
 
@@ -110,7 +242,7 @@ Data lives in `server/data/` (`db.json` for accounts, payments and settings; `ne
 The database is one JSON file written atomically, which fits a single server process.
 
 ```bash
-npm test          # sign-in, payments (simulator, each gateway's verify flow, card to card), SMS providers, calendar and market parsers, market storage, admin API, backtest copies, sign-in log, announcements, blog
+npm test          # sign-in, payments (simulator, each gateway's verify flow, card to card, the auto-test add-on), SMS providers, calendar and market parsers, market storage, admin API, backtest copies, sign-in log, announcements, blog, the Pine engine and broker
 npm run typecheck
 npm run build     # bundles to dist/server.mjs; run with `npm start`
 ```

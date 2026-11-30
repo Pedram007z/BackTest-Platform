@@ -35,6 +35,9 @@ import { Select } from '../ui/controls';
 import { DrawingSettings } from './DrawingSettings';
 import { ColorButton, DASHES, DashIcon, FloatingPanel } from './drawingControls';
 import { useFavBar, useFavTools } from './FavoritesBar';
+import { IndicatorTemplate } from './IndicatorTemplate';
+import { PineIndicatorSettings, PineScriptsSection } from './PineIndicator';
+import { LIBRARY_GROUPS } from '../../pine/library';
 import { SessionsSettings } from './SessionsSettings';
 import { ToolIcon } from './drawingIcons';
 
@@ -67,12 +70,17 @@ function ToolButton({ active, title, onClick, children, className }: { active?: 
   );
 }
 
-/** a toolbar group: its last used tool, and a flyout with every tool of the group in sections */
+/** a toolbar group: its last used tool (kept with the account), and a flyout with every tool of the group in sections */
 function Group({ group, ui, api }: { group: (typeof TOOL_GROUPS)[number]; ui: DrawingUiState; api: DrawingApi }) {
   const tools = group.tools;
   const fav = useStore((s) => s.favTools);
   const toggleFav = useStore((s) => s.toggleFavTool);
-  const [last, setLast] = useState<DrawingType>(tools[0]);
+  const saved = useStore((s) => s.chartPrefs.groupTools?.[group.id]);
+  const last: DrawingType = tools.includes(saved as DrawingType) ? (saved as DrawingType) : tools[0];
+  const setLast = (t: DrawingType) => {
+    const st = useStore.getState();
+    if (st.chartPrefs.groupTools?.[group.id] !== t) st.setChartPrefs({ groupTools: { ...st.chartPrefs.groupTools, [group.id]: t } });
+  };
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -509,45 +517,83 @@ export function SelectedDrawingBar({ api }: { api: DrawingApi }) {
 }
 
 // ---------- indicators ----------
+function IndicatorRow({ name, nameFa, overlay, onPick }: { name: string; nameFa: string; overlay: boolean; onPick: () => void }) {
+  return (
+    <li>
+      <button type="button" onClick={onPick} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-start hover:bg-raised">
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">{nameFa}</span>
+          <span className="block text-[12px] text-faint" dir="ltr" style={{ textAlign: 'right' }}>
+            {name}
+          </span>
+        </span>
+        <span className={clsx('shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold', overlay ? 'bg-accent/10 text-accent-ink' : 'bg-raised text-muted')}>
+          {overlay ? 'روی چارت' : 'پنل جدا'}
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export function IndicatorsDialog({ api, open, onClose, onAdded }: { api: IndicatorApi; open: boolean; onClose: () => void; onAdded?: (id: string, type: IndicatorType) => void }) {
   const [q, setQ] = useState('');
   useEffect(() => {
     if (open) setQ('');
   }, [open]);
-  const list = INDICATORS.filter((d) => !q.trim() || `${d.name} ${d.nameFa} ${d.short}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const query = q.trim().toLowerCase();
+  const match = (...words: string[]) => !query || words.join(' ').toLowerCase().includes(query);
+  const basics = INDICATORS.filter((d) => match(d.name, d.nameFa, d.short));
+  const groups = LIBRARY_GROUPS.map((g) => ({ ...g, items: g.items.filter((x) => match(x.name, x.nameFa, x.id)) })).filter((g) => g.items.length);
   return (
-    <Modal open={open} onClose={onClose} title="اندیکاتورها" size="sm">
+    <Modal open={open} onClose={onClose} title="اندیکاتورها" size="md">
       <div className="relative mb-3">
         <Search size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-faint" />
-        <input id="indicator-search" className="field pr-9" placeholder="جست‌وجو: RSI، میانگین، بولینگر…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input id="indicator-search" className="field pr-9" placeholder="جست‌وجو: RSI، ایچیموکو، FVG، پیوت…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <ul className="flex flex-col gap-0.5">
-        {list.map((d) => (
-          <li key={d.type}>
-            <button
-              type="button"
-              onClick={() => {
-                const id = api.add(d.type);
-                toast(`${d.nameFa} اضافه شد`);
-                onClose();
-                onAdded?.(id, d.type);
-              }}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-start hover:bg-raised"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold">{d.nameFa}</span>
-                <span className="block text-[12px] text-faint" dir="ltr" style={{ textAlign: 'right' }}>
-                  {d.name}
-                </span>
-              </span>
-              <span className={clsx('rounded-md px-1.5 py-0.5 text-[11px] font-semibold', d.overlay ? 'bg-accent/10 text-accent-ink' : 'bg-raised text-muted')}>
-                {d.overlay ? 'روی چارت' : 'پنل جدا'}
-              </span>
-            </button>
-          </li>
-        ))}
-        {!list.length && <li className="py-6 text-center text-sm text-muted">اندیکاتوری با این نام نیست.</li>}
-      </ul>
+      <PineScriptsSection api={api} query={q} onAdded={onClose} />
+      {basics.length > 0 && (
+        <section className="mb-3">
+          <h3 className="mb-1.5 px-1 text-[12px] font-bold text-muted">پایه</h3>
+          <ul className="flex flex-col gap-0.5">
+            {basics.map((d) => (
+              <IndicatorRow
+                key={d.type}
+                name={d.name}
+                nameFa={d.nameFa}
+                overlay={d.overlay}
+                onPick={() => {
+                  const id = api.add(d.type);
+                  toast(`${d.nameFa} اضافه شد`);
+                  onClose();
+                  onAdded?.(id, d.type);
+                }}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      {groups.map((g) => (
+        <section key={g.id} className="mb-3">
+          <h3 className="mb-1.5 px-1 text-[12px] font-bold text-muted">{g.label}</h3>
+          <ul className="flex flex-col gap-0.5">
+            {g.items.map((x) => (
+              <IndicatorRow
+                key={x.id}
+                name={x.name}
+                nameFa={x.nameFa}
+                overlay={x.overlay}
+                onPick={() => {
+                  const id = api.addBuiltin(x.id);
+                  toast(`${x.nameFa} اضافه شد`);
+                  onClose();
+                  onAdded?.(id, 'pine');
+                }}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {!basics.length && !groups.length && <p className="py-6 text-center text-sm text-muted">اندیکاتوری با این نام نیست.</p>}
     </Modal>
   );
 }
@@ -557,6 +603,7 @@ export function IndicatorSettings({ api, id, onClose }: { api: IndicatorApi; id:
   const [d, setD] = useState<IndicatorConfig | null>(cfg ? structuredClone(cfg) : null);
   if (!cfg || !d) return null;
   if (cfg.type === 'sessions') return <SessionsSettings api={api} cfg={cfg} onClose={onClose} />;
+  if (cfg.type === 'pine') return <PineIndicatorSettings api={api} id={id} onClose={onClose} />;
   const def = INDICATOR_MAP[d.type];
   const setParam = (k: string, v: number | string) => setD({ ...d, params: { ...d.params, [k]: v } });
   const valid = def.params.every(
@@ -572,13 +619,12 @@ export function IndicatorSettings({ api, id, onClose }: { api: IndicatorApi; id:
       title={`${def.nameFa} (${def.short})`}
       footer={
         <>
-          <button
-            type="button"
-            className="btn-ghost me-auto"
-            onClick={() => setD({ ...d, params: { ...def.defaults }, colors: Object.fromEntries(def.plots.map((p) => [p.key, p.color])) })}
-          >
-            پیش‌فرض
-          </button>
+          <IndicatorTemplate
+            cfg={d}
+            name={def.nameFa}
+            onApply={(t) => setD({ ...d, params: { ...def.defaults, ...t.params }, colors: { ...Object.fromEntries(def.plots.map((p) => [p.key, p.color])), ...t.colors } })}
+            onFactory={() => setD({ ...d, params: { ...def.defaults }, colors: Object.fromEntries(def.plots.map((p) => [p.key, p.color])) })}
+          />
           <button type="button" className="btn-ghost" onClick={onClose}>
             انصراف
           </button>

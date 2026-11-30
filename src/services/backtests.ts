@@ -64,7 +64,7 @@ function cleanTrade(t: any): SnapshotTrade {
     r: optNum(t?.r),
     pnl: optNum(t?.pnl),
     maxR: optNum(t?.maxR),
-    closeReason: t?.closeReason ? pick(t.closeReason, ['tp', 'sl', 'manual', 'session_end'] as const, 'manual') : undefined,
+    closeReason: t?.closeReason ? pick(t.closeReason, ['tp', 'sl', 'manual', 'session_end', 'prop'] as const, 'manual') : undefined,
     executedAt: num(t?.executedAt),
     closedAt: optNum(t?.closedAt),
   };

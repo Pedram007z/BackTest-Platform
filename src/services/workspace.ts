@@ -1,6 +1,8 @@
-import type { Checklist, GoToPreset, NewsFilters, Session, Strategy, Trade } from '../lib/types';
+import type { Checklist, GoToPreset, NewsFilters, PineScript, Session, Strategy, Trade } from '../lib/types';
+import type { PropAccount } from '../lib/prop';
 import { isTimeZone } from '../lib/timezone';
 import { cleanChartStyle, type ChartStyleOverrides } from '../chart/style';
+import { cleanChartPrefs, cleanDrawDefaults, cleanIndicatorDefaults, cleanTvSettings, type ChartPrefs, type DrawDefault, type IndicatorDefault } from './chartPrefs';
 
 /**
  * A user's own data: sessions, orders and positions (with their journals), strategies, checklists,
@@ -15,13 +17,15 @@ import { cleanChartStyle, type ChartStyleOverrides } from '../chart/style';
  * Shared by the app (services/workspaceSync) and the API server (server/src/workspace.ts).
  */
 
-export const WS_COLLECTIONS = ['sessions', 'trades', 'strategies', 'checklists', 'goToPresets'] as const;
+export const WS_COLLECTIONS = ['sessions', 'trades', 'strategies', 'checklists', 'goToPresets', 'scripts', 'propAccounts'] as const;
 export type WsCollection = (typeof WS_COLLECTIONS)[number];
 
 /** Collections that list the newest first: new items go to the top, the others take them at the end. */
-const NEWEST_FIRST: ReadonlySet<WsCollection> = new Set(['sessions', 'strategies', 'checklists']);
+const NEWEST_FIRST: ReadonlySet<WsCollection> = new Set(['sessions', 'strategies', 'checklists', 'scripts', 'propAccounts']);
 
-export const WS_LIMITS: Record<WsCollection, number> = { sessions: 500, trades: 20_000, strategies: 200, checklists: 200, goToPresets: 100 };
+export const WS_LIMITS: Record<WsCollection, number> = { sessions: 500, trades: 20_000, strategies: 200, checklists: 200, goToPresets: 100, scripts: 100, propAccounts: 200 };
+/** Longest Pine script kept (characters). */
+export const SCRIPT_MAX_CHARS = 100_000;
 /** Largest stored copy (JSON). */
 export const WS_MAX_BYTES = 24_000_000;
 
@@ -40,16 +44,38 @@ export interface WorkspacePrefs {
   favTools?: string[];
   /** TradingView chart: the library's own favorites (starred drawing tools and their floating bar), by its setting key. */
   tvFavorites?: Record<string, string>;
+  /** TradingView chart: the library's other settings (each drawing tool's last style, chart defaults, dialogs), by its setting key. */
+  tvSettings?: Record<string, string>;
+  /** Built-in chart: each drawing tool's style for new drawings. */
+  drawDefaults?: Record<string, DrawDefault>;
+  /** Built-in chart: indicator settings saved as default, per indicator. */
+  indicatorDefaults?: Record<string, IndicatorDefault>;
+  /** The replay chart's own options (magnet, replay speed, risk, engine, where its bars sit…). */
+  chartPrefs?: ChartPrefs;
 }
-export const WS_PREFS = ['avatar', 'theme', 'newsFilters', 'hasDemoData', 'chartTz', 'chartStyle', 'favTools', 'tvFavorites'] as const satisfies readonly (keyof WorkspacePrefs)[];
+export const WS_PREFS = [
+  'avatar',
+  'theme',
+  'newsFilters',
+  'hasDemoData',
+  'chartTz',
+  'chartStyle',
+  'favTools',
+  'tvFavorites',
+  'tvSettings',
+  'drawDefaults',
+  'indicatorDefaults',
+  'chartPrefs',
+] as const satisfies readonly (keyof WorkspacePrefs)[];
 
-/** The TradingView library's settings that hold favorites; its other settings are not kept. */
+/** The TradingView library's settings that hold favorites (kept in tvFavorites; the others in tvSettings). */
 export const TV_FAVORITE_KEYS = [
   'chart.favoriteDrawings',
   'chart.favoriteDrawingsPosition',
   'ChartFavoriteDrawingToolbarWidget.visible',
   'chart.favoriteLibraryIndicators',
 ] as const;
+export const TV_FAVORITES: ReadonlySet<string> = new Set(TV_FAVORITE_KEYS);
 const FAV_TOOL = /^[a-z0-9_]{1,40}$/;
 
 export function cleanFavTools(v: unknown): string[] | undefined {
@@ -74,6 +100,10 @@ export interface WorkspaceData {
   strategies: Strategy[];
   checklists: Checklist[];
   goToPresets: GoToPreset[];
+  /** Pine scripts (the strategy tester). */
+  scripts: PineScript[];
+  /** Prop challenge accounts (lib/prop). */
+  propAccounts: PropAccount[];
   /** Practice seconds per local day. */
   dailySeconds: Record<string, number>;
   /** Market time stepped through on the chart. */
@@ -118,6 +148,8 @@ export const emptyWorkspace = (): WorkspaceData => ({
   strategies: [],
   checklists: [],
   goToPresets: [],
+  scripts: [],
+  propAccounts: [],
   dailySeconds: {},
   replayedMs: 0,
   prefs: {},
@@ -125,7 +157,7 @@ export const emptyWorkspace = (): WorkspaceData => ({
 
 export const emptyBase = (): WorkspaceBase => ({
   rev: 0,
-  items: { sessions: {}, trades: {}, strategies: {}, checklists: {}, goToPresets: {} },
+  items: { sessions: {}, trades: {}, strategies: {}, checklists: {}, goToPresets: {}, scripts: {}, propAccounts: {} },
   dailySeconds: {},
   replayedMs: 0,
   prefs: {},
@@ -293,7 +325,8 @@ export function rebase(server: WorkspaceData, local: WorkspaceData, base: Worksp
       const up = pending.upsert[c] as { id: string }[] | undefined;
       if (!up) continue;
       const onServer = new Set((server[c] as { id: string }[]).map((x) => x.id));
-      (pending.upsert as any)[c] = up.filter((item) => !(item.id in base.items[c]) || onServer.has(item.id));
+      const known = base.items[c] ?? {};
+      (pending.upsert as any)[c] = up.filter((item) => !(item.id in known) || onServer.has(item.id));
     }
   }
   return applyPatch(server, pending);
@@ -309,6 +342,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 function validItem(c: WsCollection, v: unknown): boolean {
   if (!isObj(v) || !isId(v.id)) return false;
   if (c === 'trades' && !isId(v.sessionId)) return false;
+  if (c === 'scripts' && (typeof v.code !== 'string' || v.code.length > SCRIPT_MAX_CHARS || typeof v.name !== 'string' || v.name.length > 120)) return false;
+  if (c === 'propAccounts' && (!Array.isArray(v.phases) || v.phases.length > 2 || !v.phases.every((p: unknown) => isObj(p) && isId(p.sessionId)))) return false;
   return true;
 }
 
@@ -343,6 +378,14 @@ function cleanPref(k: WsPref, v: unknown): unknown {
       return cleanFavTools(v);
     case 'tvFavorites':
       return cleanTvFavorites(v);
+    case 'tvSettings':
+      return cleanTvSettings(v, TV_FAVORITES);
+    case 'drawDefaults':
+      return cleanDrawDefaults(v);
+    case 'indicatorDefaults':
+      return cleanIndicatorDefaults(v);
+    case 'chartPrefs':
+      return cleanChartPrefs(v);
   }
 }
 

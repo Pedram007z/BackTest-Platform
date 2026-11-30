@@ -22,6 +22,7 @@ import {
   Users,
   WalletCards,
   X,
+  Trophy,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
@@ -35,6 +36,7 @@ const NAV = [
   { to: '/admin', label: 'نمای کلی', icon: Gauge, end: true },
   { to: '/admin/users', label: 'کاربران', icon: Users },
   { to: '/admin/backtests', label: 'بک‌تست کاربران', icon: LineChart },
+  { to: '/admin/prop', label: 'شبیه‌ساز پراپ', icon: Trophy },
   { to: '/admin/activity', label: 'ورود و خروج کاربران', icon: Fingerprint },
   { to: '/admin/announcements', label: 'اعلان‌ها', icon: Megaphone },
   { to: '/admin/blog', label: 'بلاگ', icon: Newspaper },

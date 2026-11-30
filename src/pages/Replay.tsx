@@ -30,6 +30,7 @@ import { CloseModal } from '../components/replay/CloseModal';
 import { GoToMenu } from '../components/replay/GoToMenu';
 import { NewsPanel } from '../components/replay/NewsPanel';
 import { PlaybackBar, SPEEDS } from '../components/replay/PlaybackBar';
+import { PropEndedBanner, PropHud, PropResult } from '../components/prop/PropReplay';
 import { PositionsPanel } from '../components/replay/PositionsPanel';
 import { ConfirmDialog, Modal } from '../components/ui/Modal';
 import { Meter } from '../components/ui/controls';
@@ -45,7 +46,7 @@ import { currenciesFor, filterNews } from '../lib/news';
 import { saveShot } from '../lib/shots';
 import { layoutsFromServer, pullLayouts } from '../services/layoutSync';
 import { sessionBalance, sessionEndMs, sessionFloating, sessionProgress, sessionRemainingDays } from '../lib/stats';
-import { local } from '../lib/storage';
+import { adoptBrowserChartPrefs } from '../services/legacyPrefs';
 import { dayKeyIn, fmtClock, fmtOffset, tzName } from '../lib/timezone';
 import { TimezoneMenu } from '../components/replay/TimezoneMenu';
 import { ChartSettings } from '../components/replay/ChartSettings';
@@ -131,13 +132,16 @@ function PriceInput({ id, label, value, digits, onChange, tone }: { id: string; 
   );
 }
 
-const ENGINE_KEY = 'backtest:chart-engine';
-const RISK_KEY = 'backtest:risk-pct';
-
 export default function Replay() {
   const { id } = useParams();
   const go = useGo();
   const session = useStore((s) => s.sessions.find((x) => x.id === id));
+  // a prop challenge's phase (lib/prop): its rules apply, it never goes back
+  const propAccount = useStore((s) => (session?.propId ? s.propAccounts.find((a) => a.id === session.propId) : undefined));
+  const propIndex = propAccount && session ? propAccount.phases.findIndex((p) => p.sessionId === session.id) : -1;
+  const propPhase = propAccount && propIndex >= 0 ? propAccount.phases[propIndex] : null;
+  const propOver = !!propPhase && propPhase.status !== 'active';
+  const [propResult, setPropResult] = useState(false);
   const allTrades = useStore((s) => s.trades);
   const theme = useStore((s) => s.theme);
   const chartTz = useStore((s) => s.chartTz);
@@ -156,7 +160,11 @@ export default function Replay() {
 
   // ---------- chart engine ----------
   const [tv, setTv] = useState<unknown>(null);
-  const [enginePref, setEnginePref] = useState<'auto' | 'lightweight'>(() => (local.getItem(ENGINE_KEY) === 'lightweight' ? 'lightweight' : 'auto'));
+  // the replay chart's options belong to the account (kept on the server): engine, speed, risk, trade history
+  const chartPrefs = useStore((s) => s.chartPrefs);
+  const setChartPrefs = useStore((s) => s.setChartPrefs);
+  useEffect(() => adoptBrowserChartPrefs(), []);
+  const enginePref = chartPrefs.engine === 'lightweight' ? 'lightweight' : 'auto';
   useEffect(() => {
     let alive = true;
     void loadTradingView().then((lib) => {
@@ -228,7 +236,8 @@ export default function Replay() {
 
   // ---------- replay ----------
   const [playing, setPlaying] = useState(false);
-  const [speedIndex, setSpeedIndex] = useState(2);
+  const speedIndex = Math.min(SPEEDS.length - 1, Math.max(0, chartPrefs.speed ?? 2));
+  const setSpeedIndex = (i: number) => setChartPrefs({ speed: i });
   const [stepTf, setStepTf] = useState<Timeframe>(() => panes[0]?.timeframe ?? '15m');
   const trades = useMemo(() => allTrades.filter((t) => t.sessionId === id), [allTrades, id]);
 
@@ -304,6 +313,15 @@ export default function Replay() {
     return () => clearInterval(t);
   }, [playing, speedIndex, step]);
 
+  // the prop phase ended here: the replay stops and says how it went
+  const propStatus = propPhase?.status;
+  const lastPropStatus = useRef(propStatus);
+  useEffect(() => {
+    if (propStatus && propStatus !== 'active') setPlaying(false);
+    if (lastPropStatus.current === 'active' && propStatus && propStatus !== 'active') setPropResult(true);
+    lastPropStatus.current = propStatus;
+  }, [propStatus]);
+
   // ---------- rewind: back one candle, or to a candle picked on the chart (never before the session's start) ----------
   const [picking, setPicking] = useState(false);
   const [rewindAsk, setRewindAsk] = useState<RewindPlan | null>(null);
@@ -327,6 +345,10 @@ export default function Replay() {
       const st = useStore.getState();
       const s = st.sessions.find((x) => x.id === id);
       if (!s) return;
+      if (s.propId) {
+        toast('برگشت به عقب در حساب پراپ بسته است', 'info');
+        return;
+      }
       if (s.cursor <= keyToMs(s.startDate)) {
         toast('در شروع بازه‌ی این جلسه هستید؛ عقب‌تر از آن نمی‌شود رفت', 'info');
         return;
@@ -371,18 +393,15 @@ export default function Replay() {
   // ---------- orders ----------
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftJournal, setDraftJournal] = useState<JournalEntry | null>(null);
-  const [riskPct, setRiskPctState] = useState(() => Math.min(10, Math.max(0.1, Number(local.getItem(RISK_KEY)) || 1)));
-  const setRiskPct = (v: number) => {
-    const r = Math.round(Math.min(10, Math.max(0.1, v)) * 10) / 10;
-    setRiskPctState(r);
-    local.setItem(RISK_KEY, String(r));
-  };
+  const riskPct = Math.min(10, Math.max(0.1, chartPrefs.risk ?? 1));
+  const setRiskPct = (v: number) => setChartPrefs({ risk: Math.round(Math.min(10, Math.max(0.1, v)) * 10) / 10 });
   const [journalFor, setJournalFor] = useState<'draft' | string | null>(null);
   const [closeId, setCloseId] = useState<string | null>(null);
   const [shot, setShot] = useState<string | null>(null);
   const [newsOpen, setNewsOpen] = useState(false);
   const [positionsOpen, setPositionsOpen] = useState(false);
-  const [showHistory, setShowHistory] = useState(true);
+  const showHistory = chartPrefs.history !== false;
+  const setShowHistory = (v: boolean) => setChartPrefs({ history: v });
 
   // the free plan: no journal, analytics or economic calendar (a click asks to upgrade)
   const { free } = usePlan();
@@ -461,6 +480,14 @@ export default function Replay() {
     if (missingRequired.length) {
       toast(`${fmtNum(missingRequired.length)} آیتم الزامی چک‌لیست «${sessionChecklist!.name}» تیک نخورده. ژورنال را باز کنید.`, 'error');
       setJournalFor('draft');
+      return;
+    }
+    if (propAccount && propOver) {
+      toast('این فاز چالش پراپ تمام شده؛ معامله‌ی تازه ثبت نمی‌شود.', 'error');
+      return;
+    }
+    if (propAccount?.rules.tradeRisk.on && riskPct > propAccount.rules.tradeRisk.pct + 1e-9) {
+      toast(`ریسک این سفارش (${faDigits(riskPct)}٪) از حد ریسک هر معامله (${faDigits(propAccount.rules.tradeRisk.pct)}٪) بیشتر است؛ ثبت نمی‌شود.`, 'error');
       return;
     }
     const t = useStore.getState().placeOrder({
@@ -570,14 +597,20 @@ export default function Replay() {
       {/* toolbar */}
       {!expanded && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line/70 bg-side px-2 py-2 sm:px-3">
-          <button type="button" className="icon-btn" onClick={() => go(`/sessions?id=${session.id}`)} aria-label="بازگشت به جلسه" title="بازگشت">
+          <button type="button" className="icon-btn" onClick={() => go(session.propId ? `/prop/${session.propId}` : `/sessions?id=${session.id}`)} aria-label={session.propId ? 'بازگشت به حساب پراپ' : 'بازگشت به جلسه'} title="بازگشت">
             <ArrowRight size={18} />
           </button>
           <div className="min-w-0 max-w-[14rem]">
             <p className="truncate text-sm font-bold">{session.name}</p>
             <div className="flex items-center gap-2">
-              <Meter value={sessionProgress(session)} className="h-1 w-16" tone="accent" />
-              <span className="num text-[11px] text-faint">{fmtNum(remaining)} روز باقی‌مانده</span>
+              {session.propId ? (
+                <span className="text-[11px] text-faint">چالش پراپ{propAccount ? ` · ${propAccount.programName}` : ''}</span>
+              ) : (
+                <>
+                  <Meter value={sessionProgress(session)} className="h-1 w-16" tone="accent" />
+                  <span className="num text-[11px] text-faint">{fmtNum(remaining)} روز باقی‌مانده</span>
+                </>
+              )}
             </div>
           </div>
           {!hasServer && (
@@ -675,9 +708,7 @@ export default function Replay() {
                     type="button"
                     className="flex items-center gap-3 rounded-xl px-3 py-2 text-start text-[12px] text-muted hover:bg-raised"
                     onClick={() => {
-                      const next = enginePref === 'auto' ? 'lightweight' : 'auto';
-                      setEnginePref(next);
-                      local.setItem(ENGINE_KEY, next);
+                      setChartPrefs({ engine: enginePref === 'auto' ? 'lightweight' : 'auto' });
                       close();
                     }}
                   >
@@ -753,6 +784,8 @@ export default function Replay() {
               {market.ready ? 'در حال دریافت تاریخچه‌ی بازار…' : 'در حال دریافت داده‌ی بازار…'}
             </div>
           )}
+          {propAccount && propPhase && !propOver && <PropHud account={propAccount} index={propIndex} trades={trades} cursor={cursor} />}
+          {propAccount && propOver && <PropEndedBanner account={propAccount} index={propIndex} onOpen={() => setPropResult(true)} />}
           {picking && (
             <div
               role="status"
@@ -778,9 +811,11 @@ export default function Replay() {
             onSpeedIndex={setSpeedIndex}
             stepTf={stepTf}
             onStepTf={setStepTf}
-            disabled={ended}
+            disabled={ended || propOver}
             atStart={cursor <= startMs}
+            rewindLocked={propAccount ? 'برگشت به عقب در حساب پراپ بسته است' : undefined}
           />
+          {propAccount && <PropResult account={propAccount} index={Math.max(0, propIndex)} open={propResult} onClose={() => setPropResult(false)} />}
         </div>
         {newsOpen && !free && (
           <div className="fixed inset-x-0 bottom-0 top-1/3 z-40 lg:static lg:z-auto">

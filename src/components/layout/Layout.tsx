@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import {
+  Bot,
   ChartColumn,
   CheckCheck,
   CreditCard,
@@ -15,6 +16,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Trophy,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -38,8 +40,10 @@ import { Meter } from '../ui/controls';
 const NAV = [
   { to: '/dashboard', label: 'داشبورد', icon: House, end: true },
   { to: '/sessions', label: 'جلسات', icon: List },
+  { to: '/prop', label: 'چالش پراپ', icon: Trophy },
   { to: '/strategies', label: 'استراتژی‌ها', icon: Layers },
   { to: '/checklists', label: 'چک‌لیست‌ها', icon: CheckCheck },
+  { to: '/strategy-tester', label: 'تست خودکار (Pine)', icon: Bot },
   { to: '/journal', label: 'ژورنال', icon: NotebookPen, locked: true },
   { to: '/analytics', label: 'آنالیز', icon: ChartColumn, locked: true },
 ];

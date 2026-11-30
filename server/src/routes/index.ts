@@ -10,6 +10,7 @@ import { DAY_MS, clone, todayKey, uid } from '../util';
 import { lockedMessage, onFreePlan } from '../../../src/services/plan';
 import { adminRoutes } from './admin';
 import { countView, serveMedia, visibleAnnouncements } from '../announcements';
+import { getPublicPartner, goLink, recordClick, recordConversion, recordImpressions } from '../prop';
 import { syncCheck, syncUpload } from '../backtests';
 import { deleteShot, getLayouts, getShot, getWorkspace, patchWorkspace, putLayout, putShot } from '../workspace';
 import { countPostView, findPost, latestPosts, publicPosts } from '../blog';
@@ -166,6 +167,28 @@ export function buildRouter(): Router {
   r.get('/api/announcements', (ctx) => visibleAnnouncements(optionalUser(ctx), ctx.query.get('placement') ?? 'site'));
   r.post('/api/announcements/:id/view', (ctx) => countView(ctx, ctx.params.id));
   r.get('/api/media/:id', (ctx) => serveMedia(ctx.params.id));
+
+  // ---------- the prop simulator's partner firm: the offer, its clicks and what they led to (prop.ts) ----------
+  r.get('/api/prop/partner', (ctx) => getPublicPartner(optionalUser(ctx)));
+  r.post('/api/prop/click', (ctx) => {
+    rateLimit(`prop-click:${ctx.ip}`, 120, 10 * 60_000);
+    return recordClick(ctx, optionalUser(ctx));
+  });
+  r.post('/api/prop/impressions', (ctx) => {
+    const u = requireUser(ctx);
+    rateLimit(`prop-imp:${u.id}`, 300, 10 * 60_000);
+    return recordImpressions(ctx, u);
+  });
+  r.get('/go/:slug', (ctx) => {
+    rateLimit(`go:${ctx.ip}`, 120, 10 * 60_000);
+    return goLink(ctx, optionalUser(ctx));
+  });
+  const conversion = (ctx: Ctx) => {
+    rateLimit(`prop-conv:${ctx.ip}`, 120, 10 * 60_000);
+    return recordConversion(ctx);
+  };
+  r.post('/api/go/conversion', conversion);
+  r.get('/api/go/conversion', conversion);
 
   // ---------- payments ----------
   r.get('/api/payments/gateways', () => enabledGateways());

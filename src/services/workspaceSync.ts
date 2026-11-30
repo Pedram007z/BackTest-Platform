@@ -64,6 +64,8 @@ function readLocal(): WorkspaceData {
     strategies: s.strategies,
     checklists: s.checklists,
     goToPresets: s.goToPresets,
+    scripts: s.scripts,
+    propAccounts: s.propAccounts,
     dailySeconds: s.dailySeconds,
     replayedMs: s.replayedMs,
     prefs: {
@@ -75,6 +77,10 @@ function readLocal(): WorkspaceData {
       chartStyle: s.chartStyle,
       favTools: s.favTools,
       tvFavorites: s.tvFavorites,
+      tvSettings: s.tvSettings,
+      drawDefaults: s.drawDefaults,
+      indicatorDefaults: s.indicatorDefaults,
+      chartPrefs: s.chartPrefs,
     },
   };
 }
@@ -86,6 +92,8 @@ function writeLocal(d: WorkspaceData, base: WorkspaceBase) {
     strategies: d.strategies,
     checklists: d.checklists,
     goToPresets: d.goToPresets,
+    scripts: d.scripts ?? [],
+    propAccounts: d.propAccounts ?? [],
     dailySeconds: d.dailySeconds,
     replayedMs: d.replayedMs,
     theme: d.prefs.theme ?? s.theme,
@@ -94,6 +102,10 @@ function writeLocal(d: WorkspaceData, base: WorkspaceBase) {
     chartStyle: d.prefs.chartStyle ?? s.chartStyle,
     favTools: d.prefs.favTools ?? s.favTools,
     tvFavorites: d.prefs.tvFavorites ?? s.tvFavorites,
+    tvSettings: d.prefs.tvSettings ?? s.tvSettings,
+    drawDefaults: d.prefs.drawDefaults ?? s.drawDefaults,
+    indicatorDefaults: d.prefs.indicatorDefaults ?? s.indicatorDefaults,
+    chartPrefs: d.prefs.chartPrefs ?? s.chartPrefs,
     hasDemoData: d.prefs.hasDemoData ?? false,
     user: { ...s.user, avatar: d.prefs.avatar },
     sync: { base },
@@ -108,6 +120,8 @@ function dataChanged(s: ReturnType<typeof useStore.getState>, p: ReturnType<type
     s.strategies !== p.strategies ||
     s.checklists !== p.checklists ||
     s.goToPresets !== p.goToPresets ||
+    s.scripts !== p.scripts ||
+    s.propAccounts !== p.propAccounts ||
     s.dailySeconds !== p.dailySeconds ||
     s.replayedMs !== p.replayedMs ||
     s.theme !== p.theme ||
@@ -116,6 +130,10 @@ function dataChanged(s: ReturnType<typeof useStore.getState>, p: ReturnType<type
     s.chartStyle !== p.chartStyle ||
     s.favTools !== p.favTools ||
     s.tvFavorites !== p.tvFavorites ||
+    s.tvSettings !== p.tvSettings ||
+    s.drawDefaults !== p.drawDefaults ||
+    s.indicatorDefaults !== p.indicatorDefaults ||
+    s.chartPrefs !== p.chartPrefs ||
     s.hasDemoData !== p.hasDemoData ||
     s.user.avatar !== p.user.avatar
   );
