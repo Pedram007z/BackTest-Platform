@@ -62,6 +62,13 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
     const parent = el?.parentElement;
     if (!el || !parent) return;
     e.preventDefault();
+    // a finger keeps moving the bar even off the grip
+    const grip = e.currentTarget as Element;
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {
+      /* no capture: the window still gets the moves */
+    }
     const pr = parent.getBoundingClientRect();
     const br = el.getBoundingClientRect();
     const dx = e.clientX - br.left;
@@ -76,10 +83,12 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
       if (last) useStore.getState().setChartPrefs({ playBar: last });
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
 
   const speed = SPEEDS[speedIndex];
@@ -88,7 +97,7 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
       ref={bar}
       dir="rtl"
       data-chart-float
-      className="absolute z-20 flex items-center gap-1.5 rounded-2xl border border-line bg-surface/95 p-1.5 shadow-pop backdrop-blur"
+      className="absolute z-20 flex max-w-[calc(100%-8px)] items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-pop backdrop-blur sm:gap-1.5 sm:p-1.5"
       style={pos ? { left: pos.x, top: pos.y } : { left: '50%', bottom: 14, transform: 'translateX(-50%)' }}
       role="toolbar"
       aria-label="کنترل پخش"
@@ -96,14 +105,14 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
       <button
         type="button"
         onPointerDown={startDrag}
-        className="flex h-8 w-5 cursor-grab items-center justify-center text-faint active:cursor-grabbing"
+        className="flex h-10 w-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-faint hover:bg-raised active:cursor-grabbing sm:h-8 sm:w-6"
         aria-label="جابه‌جا کردن نوار پخش"
         title="بکشید تا جابه‌جا شود"
       >
         <GripVertical size={16} />
       </button>
       {/* time runs left to right on the chart, so do these */}
-      <div className="flex items-center gap-1" dir="ltr">
+      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1" dir="ltr">
         <button
           type="button"
           onClick={onPick}
@@ -139,9 +148,12 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
           <StepForward size={18} />
         </button>
       </div>
-      <div className="flex w-36 flex-col px-1.5 sm:w-44">
+      <div className="flex w-20 shrink-0 flex-col px-1 sm:w-44 sm:px-1.5">
         <Slider label="سرعت پخش" min={0} max={SPEEDS.length - 1} value={speedIndex} onChange={onSpeedIndex} />
-        <span className="num -mt-0.5 text-center text-[10px] text-muted">سرعت: {faDigits(speed)} کندل در ثانیه</span>
+        <span className="num -mt-0.5 hidden text-center text-[10px] text-muted sm:block">سرعت: {faDigits(speed)} کندل در ثانیه</span>
+        <span className="num -mt-0.5 text-center text-[10px] text-muted sm:hidden" aria-hidden="true">
+          {faDigits(speed)}×
+        </span>
       </div>
       <label className="sr-only" htmlFor="step-tf">
         اندازه هر گام
@@ -150,7 +162,7 @@ export function PlaybackBar({ playing, onTogglePlay, onStep, onStepBack, onPick,
         id="step-tf"
         value={stepTf}
         onChange={(e) => onStepTf(e.target.value as Timeframe)}
-        className="h-9 rounded-xl border border-line bg-raised px-2 text-[12px] font-semibold text-ink outline-none"
+        className="h-9 shrink-0 rounded-xl border border-line bg-raised px-1 text-[12px] font-semibold text-ink outline-none sm:px-2"
         dir="ltr"
         title="اندازه‌ی هر گام"
       >
