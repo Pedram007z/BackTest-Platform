@@ -1,3 +1,4 @@
+import { coarsePointer, holdPointer } from './touch';
 import {
   CandlestickSeries,
   ColorType,
@@ -65,6 +66,9 @@ const BID_ASK = { bid: '#2962ff', ask: '#f23645' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** a finger: bigger grab areas (chart/touch) */
+const TOUCH = coarsePointer();
+
 export function createLwEngine(container: HTMLElement, initial: EngineState, cb: EngineCallbacks): ChartEngine {
   let state = initial;
   let pal = PALETTES[state.theme];
@@ -72,7 +76,8 @@ export function createLwEngine(container: HTMLElement, initial: EngineState, cb:
   container.style.position = 'relative';
   // z-index 0 keeps the library's layered canvases under the drawings and the overlay
   const chartEl = el('div', { position: 'absolute', inset: '0', zIndex: '0' });
-  const overlay = el('div', { position: 'absolute', inset: '0', pointerEvents: 'none', overflow: 'hidden', direction: 'ltr', fontFamily: 'var(--font-ui)' });
+  // touch-action: a finger on the position tool or an order line drags it (the page does not scroll or zoom)
+  const overlay = el('div', { position: 'absolute', inset: '0', pointerEvents: 'none', overflow: 'hidden', direction: 'ltr', fontFamily: 'var(--font-ui)', touchAction: 'none', userSelect: 'none' });
   const legend = el('div', { position: 'absolute', left: '10px', top: '8px', fontSize: '12px', pointerEvents: 'none', direction: 'ltr', whiteSpace: 'nowrap', zIndex: '3' });
   const ohlc = el('div');
   legend.append(ohlc);
@@ -507,11 +512,14 @@ export function createLwEngine(container: HTMLElement, initial: EngineState, cb:
     e.stopPropagation();
     drag = target;
     if (target.kind === 'draft') dragPrices = { ...target.start };
+    // a finger: the handle it pressed is redrawn at every move, so its moves are sent to the container
+    const release = holdPointer(container, e);
     const move = (ev: PointerEvent) => onDrag(ev);
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      release();
       finishDrag();
     };
     window.addEventListener('pointermove', move);
@@ -591,19 +599,22 @@ export function createLwEngine(container: HTMLElement, initial: EngineState, cb:
   }
 
   function handleBar(top: number, left: number, width: number, color: string, onDown: (e: PointerEvent) => void, title: string, field: string) {
-    const h = el('div', { position: 'absolute', left: `${left}px`, top: `${top - 7}px`, width: `${width}px`, height: '14px', cursor: 'ns-resize', pointerEvents: 'auto' });
+    // a finger gets a taller strip to grab (the line itself stays 2 px)
+    const half = TOUCH ? 16 : 7;
+    const dot = TOUCH ? 16 : 12;
+    const h = el('div', { position: 'absolute', left: `${left}px`, top: `${top - half}px`, width: `${width}px`, height: `${half * 2}px`, cursor: 'ns-resize', pointerEvents: 'auto' });
     h.title = title;
     h.dataset.draftHandle = field;
-    const line = el('div', { position: 'absolute', left: '0', right: '0', top: '6px', height: '2px', background: color });
+    const line = el('div', { position: 'absolute', left: '0', right: '0', top: `${half - 1}px`, height: '2px', background: color });
     h.append(line);
     for (const side of ['left', 'right'] as const) {
       h.append(
         el('div', {
           position: 'absolute',
-          [side]: '-6px',
-          top: '1px',
-          width: '12px',
-          height: '12px',
+          [side]: `-${dot / 2}px`,
+          top: `${half - dot / 2}px`,
+          width: `${dot}px`,
+          height: `${dot}px`,
           borderRadius: '50%',
           background: '#fff',
           border: `2px solid ${color}`,
@@ -687,7 +698,8 @@ export function createLwEngine(container: HTMLElement, initial: EngineState, cb:
         const pnl = openPnl(t, price);
         const box = el('div', {
           position: 'absolute',
-          top: `${ye - 10}px`,
+          top: `${ye - (TOUCH ? 15 : 10)}px`,
+          minHeight: TOUCH ? '30px' : '',
           display: 'flex',
           alignItems: 'stretch',
           pointerEvents: 'auto',
@@ -747,7 +759,8 @@ export function createLwEngine(container: HTMLElement, initial: EngineState, cb:
         const usd = (p - t.entry) * dirOf(t.side) * t.pointValue * t.lots - commissionFor(t, t.lots);
         const c = chip(`${field.toUpperCase()}  ${money(usd)}`, field === 'sl' ? pal.loss : pal.gain);
         c.style.right = `${chart.priceScale('right').width() + 8}px`;
-        c.style.top = `${py - 10}px`;
+        c.style.top = `${py - (TOUCH ? 15 : 10)}px`;
+        if (TOUCH) c.style.padding = '6px 9px';
         c.style.pointerEvents = 'auto';
         c.style.cursor = 'ns-resize';
         c.title = field === 'sl' ? 'برای جابه‌جایی حد ضرر بکشید' : 'برای جابه‌جایی حد سود بکشید';

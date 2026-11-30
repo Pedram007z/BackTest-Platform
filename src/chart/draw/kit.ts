@@ -1,5 +1,9 @@
+import { coarsePointer } from '../touch';
 import type { Candle } from '../../lib/market';
 import { styleOf, type Drawing, type DrawingStyle, type LineDash } from '../drawings';
+
+/** a finger: bigger grab areas (chart/touch) */
+const TOUCH = coarsePointer();
 
 /**
  * Shared pieces of the drawing renderers: the view (time/price ↔ pixels), SVG helpers, text
@@ -327,7 +331,9 @@ export class Kit {
   /** a handle the user drags (only on the selected drawing) */
   handle(p: Pt, h: string, color = this.col, cursor = 'pointer') {
     if (!this.selected) return;
-    svgEl('circle', { cx: p.x, cy: p.y, r: 5.5, fill: '#fff', stroke: color, 'stroke-width': 2, 'pointer-events': 'all', class: 'h', 'data-h': h, cursor }, this.g);
+    // a finger needs more room than the circle: an invisible ring around it is the same handle
+    if (TOUCH) svgEl('circle', { cx: p.x, cy: p.y, r: 20, fill: 'transparent', 'pointer-events': 'all', class: 'h', 'data-h': h }, this.g);
+    svgEl('circle', { cx: p.x, cy: p.y, r: TOUCH ? 7 : 5.5, fill: '#fff', stroke: color, 'stroke-width': 2, 'pointer-events': 'all', class: 'h', 'data-h': h, cursor }, this.g);
   }
 
   /** handles on every point */
@@ -363,7 +369,7 @@ export class Kit {
   /** the grabbable strokes, as one path under the handles */
   finish() {
     if (this.hitD) {
-      const hit = svgEl('path', { d: this.hitD, fill: 'none', stroke: 'transparent', 'stroke-width': 12, 'pointer-events': 'stroke', cursor: 'pointer' });
+      const hit = svgEl('path', { d: this.hitD, fill: 'none', stroke: 'transparent', 'stroke-width': TOUCH ? 28 : 12, 'pointer-events': 'stroke', cursor: 'pointer' });
       const firstHandle = this.g.querySelector('.h');
       if (firstHandle) this.g.insertBefore(hit, firstHandle);
       else this.g.append(hit);

@@ -5,6 +5,7 @@ import { disjointSecond } from './draw/lines';
 import { NS, svgEl } from './draw/kit';
 import { TOOL_SPECS, drawingId, newProps, rememberStyle, saveDefault, tfGroupOf, type Drawing, type DrawingType, type Point, type TfGroup, type ToolId } from './drawings';
 import { useStore } from '../store/useStore';
+import { holdPointer } from './touch';
 import type { ChartPrefs } from '../services/chartPrefs';
 
 /**
@@ -177,8 +178,11 @@ export function createDrawingLayer(host: DrawingHost, symbol: string, initial: R
     direction: 'ltr',
     fontFamily: 'Vazirmatn Variable, Vazirmatn, Tahoma, sans-serif',
     userSelect: 'none',
+    webkitUserSelect: 'none',
     touchAction: 'none',
   });
+  // no callout or magnifier on a long press (iOS)
+  svg.style.setProperty('-webkit-touch-callout', 'none');
   host.container.insertBefore(svg, host.before);
 
   // ---------- coordinates ----------
@@ -542,9 +546,15 @@ export function createDrawingLayer(host: DrawingHost, symbol: string, initial: R
       creating.pressed = true;
       fixPoint();
     }
+    // a finger: its moves come to the container while it is down (the rect it pressed is redrawn)
+    const release = holdPointer(host.container, e);
+    const touchMove = (ev: PointerEvent) => onCaptureMove(ev);
+    if (e.pointerType !== 'mouse') window.addEventListener('pointermove', touchMove);
     const up = (ev: PointerEvent) => {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      window.removeEventListener('pointermove', touchMove);
+      release();
       if (!creating?.pressed) return;
       creating.pressed = false;
       const q = local(ev);
@@ -577,6 +587,7 @@ export function createDrawingLayer(host: DrawingHost, symbol: string, initial: R
     if (!p) return;
     startCreating(type, p, x, y);
     creating!.points = [p];
+    const release = holdPointer(host.container, e);
     let last = { x, y };
     const move = (ev: PointerEvent) => {
       if (!creating) return;
@@ -592,6 +603,7 @@ export function createDrawingLayer(host: DrawingHost, symbol: string, initial: R
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      release();
       finishCreating();
     };
     window.addEventListener('pointermove', move);
@@ -620,6 +632,8 @@ export function createDrawingLayer(host: DrawingHost, symbol: string, initial: R
     e.preventDefault();
     e.stopPropagation();
     activeLayer = api;
+    // a finger: the handle it pressed is redrawn at every move, so its moves are sent to the container
+    const release = holdPointer(host.container, e);
     let d = d0;
     const snapshot = JSON.stringify(list());
     let cloned = false;
@@ -630,17 +644,18 @@ export function createDrawingLayer(host: DrawingHost, symbol: string, initial: R
       cloned = true;
     }
     select(d.id);
-    if (locked || d.locked) return;
+    if (locked || d.locked) return release();
     const { x, y } = local(e);
     const l = ts().coordinateToLogical(x);
     const p = host.series.coordinateToPrice(y);
-    if (l === null || p === null) return;
+    if (l === null || p === null) return release();
     drag = { id: d.id, handle, startLogical: Math.round(l), startPrice: p as number, startX: x, startY: y, before: structuredClone(d), snapshot, moved: false, cloned };
     const move = (ev: PointerEvent) => onDrag(ev);
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      release();
       const dr = drag;
       drag = null;
       if (dr?.moved || dr?.cloned) {
