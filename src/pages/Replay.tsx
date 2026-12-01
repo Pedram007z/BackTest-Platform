@@ -56,7 +56,7 @@ import type { ChartPane as Pane, JournalEntry, LayoutId, Side, Trade } from '../
 import { ensureFine, ensureRange, fineReady, onMarketError, rangeReady, useReplayData } from '../services/marketFeed';
 import { hasServer } from '../services/api';
 import { toast, useStore, useUi } from '../store/useStore';
-import { planRewind, type RewindPlan } from '../lib/rewind';
+import { planRewind, rewindBlocked, type RewindPlan } from '../lib/rewind';
 
 interface Draft {
   symbol: string;
@@ -345,8 +345,13 @@ export default function Replay() {
       const st = useStore.getState();
       const s = st.sessions.find((x) => x.id === id);
       if (!s) return;
-      if (s.propId) {
+      const blocked = rewindBlocked(s, st.trades, target);
+      if (blocked === 'prop') {
         toast('برگشت به عقب در حساب پراپ بسته است', 'info');
+        return;
+      }
+      if (blocked === 'legacy') {
+        toast('این جلسه با نسخه‌ی قبلی سایت ذخیره شده و حالت سفارش‌هایش در این نقطه هنوز بازسازی نمی‌شود؛ به پیش از ثبت آن سفارش‌ها می‌توانید برگردید', 'info');
         return;
       }
       if (s.cursor <= keyToMs(s.startDate)) {

@@ -85,6 +85,12 @@ export interface Session {
   checkpoints?: ReplayCheckpoint[];
   /** A phase of a prop challenge account (lib/prop): its rules apply, rewinding is off. */
   propId?: string;
+  /**
+   * The order history for rewinds that sessions saved by an earlier version of the site carry (their
+   * stops and targets before each change). Its format is not in this code, so it is kept as it is and
+   * not read: a rewind that would need it is refused (see `rewindBlocked` in lib/rewind).
+   */
+  rewindActions?: unknown;
 }
 
 /**
