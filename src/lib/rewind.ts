@@ -42,6 +42,34 @@ export function withCheckpoint(session: Session, trades: Trade[]): ReplayCheckpo
   return [...kept, { cursor: session.cursor, live }].slice(-MAX_CHECKPOINTS);
 }
 
+/** Whether a session carries the old order history (`rewindActions`), which this version does not read. */
+export function hasLegacyHistory(session: Session): boolean {
+  const h = session.rewindActions;
+  if (Array.isArray(h)) return h.length > 0;
+  return !!h && typeof h === 'object' && Object.keys(h).length > 0;
+}
+
+/**
+ * Why a session can't go back to `target`, or null when it can:
+ * - 'prop': a prop challenge never goes back;
+ * - 'legacy': the session was saved by an earlier version of the site, which kept its orders' history in
+ *   `rewindActions` instead of checkpoints. Where no checkpoint is at or before the new cursor, the orders
+ *   placed by then (open or pending now, closed after it, or cancelled) would come back as they are now,
+ *   with a later stop or target, so the rewind is refused. Going back to before those orders were placed
+ *   (they are removed), or to after the session's first checkpoint, works.
+ */
+export function rewindBlocked(session: Session, all: Trade[], target: number): 'prop' | 'legacy' | null {
+  if (session.propId) return 'prop';
+  if (!hasLegacyHistory(session)) return null;
+  const to = Math.max(keyToMs(session.startDate), Math.min(target, session.cursor));
+  if (to >= session.cursor) return null;
+  if ((session.checkpoints ?? []).some((c) => c.cursor <= to)) return null;
+  const unknown = all.some(
+    (t) => t.sessionId === session.id && t.placedTime <= to && !(t.status === 'closed' && t.closeTime !== undefined && t.closeTime <= to),
+  );
+  return unknown ? 'legacy' : null;
+}
+
 export interface RewindPlan {
   /** The new cursor: the target, kept between the session's start and the current cursor. */
   to: number;

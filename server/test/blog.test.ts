@@ -36,7 +36,9 @@ const post = (over: Record<string, unknown> = {}) => ({
 });
 
 before(async () => {
-  s = await startServer({ OTP_DEV_ECHO: 'true' });
+  // as in production (DEPLOY.md), behind nginx: a reader's address comes from X-Real-IP. Without it
+  // every request here comes from 127.0.0.1, and the readers below would all be one reader.
+  s = await startServer({ OTP_DEV_ECHO: 'true', TRUST_PROXY: 'true' });
   admin = await s.signIn('09120000001', 'مدیر');
   user = await s.signIn('09351234567', 'کاربر');
 });
@@ -146,12 +148,24 @@ test('blog: sitemap, robots, RSS; scheduled posts wait; a changed address redire
 });
 
 test('blog: views counted once per reader, robots not counted; deleting a post', async () => {
-  const read = (ua: string, ip: string) => s.call('GET', '/blog/what-is-backtesting', undefined, undefined, { headers: { 'User-Agent': ua, 'X-Real-IP': ip } });
+  // a post nobody has opened yet
+  const fresh = await put('post_views', post({ title: 'مقاله‌ی شمارش بازدید', slug: 'views-count' }));
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.data));
+  const read = async (ua: string, ip: string) => {
+    const r = await s.call('GET', '/blog/views-count', undefined, undefined, { headers: { 'User-Agent': ua, 'X-Real-IP': ip } });
+    assert.equal(r.status, 200);
+  };
+  const views = async () => (await s.call('GET', '/api/admin/blog/post_views', undefined, admin.token)).data.views;
+  assert.equal(await views(), 0);
   await read('Mozilla/5.0', '5.1.1.1');
+  assert.equal(await views(), 1, 'the first reader opens the post');
   await read('Mozilla/5.0', '5.1.1.1');
+  assert.equal(await views(), 1, 'the same reader opens it again');
+  await read('Mozilla/5.0', '5.1.1.3');
+  assert.equal(await views(), 2, 'a second reader (another address) opens it');
   await read('Googlebot/2.1', '5.1.1.2');
-  const p = (await s.call('GET', '/api/admin/blog/post_one', undefined, admin.token)).data;
-  assert.equal(p.views, 1);
+  assert.equal(await views(), 2, 'a robot is not counted');
+  assert.equal((await s.call('DELETE', '/api/admin/blog/post_views', undefined, admin.token)).status, 204);
 
   assert.equal((await s.call('DELETE', '/api/admin/blog/post_one', undefined, admin.token)).status, 204);
   assert.equal((await s.call('GET', '/blog/what-is-backtesting')).status, 404);

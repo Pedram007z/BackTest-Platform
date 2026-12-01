@@ -192,6 +192,29 @@ test('saved from one browser, read in another; changes from two devices are comb
   assert.equal((await get(other.token)).data.data, null);
 });
 
+test('a copy saved by the site\u2019s earlier version keeps its old rewind history (rewindActions) through new saves', async () => {
+  const { mkdirSync, readFileSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { flushWorkspaces } = await import('../src/workspace');
+  const old = await s.signIn('09350000077', 'کاربر قدیمی');
+  // as the earlier version left it on disk: a session with no checkpoints and its history (format unknown here)
+  const history = [{ tradeId: 'tOld', cursor: start + 15 * 300_000, sl: 1.099 }];
+  const dir = join(process.env.DATA_DIR!, 'workspaces');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${old.user.id}.json`);
+  writeFileSync(file, JSON.stringify({ v: 1, rev: 4, updatedAt: 1, data: { ...data({ sessions: [{ ...session('seOld', 'قدیمی', start + 20 * 300_000), rewindActions: history }], trades: [trade('tOld', 'seOld')] }), rewindActions: { seOld: history } }, removed: {}, pids: [] }));
+  const read = await get(old.token);
+  assert.deepEqual(read.data.data.sessions[0].rewindActions, history);
+  // the new version moves the replay on and records a checkpoint: the session is sent whole, as the browser has it
+  const moved = { ...read.data.data.sessions[0], cursor: start + 25 * 300_000, checkpoints: [{ cursor: start + 22 * 300_000, live: [] }] };
+  assert.equal((await push(old.token, read.data.rev, { upsert: { sessions: [moved] } })).status, 200);
+  flushWorkspaces();
+  const disk = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(disk.data.sessions[0].rewindActions, history);
+  assert.equal(disk.data.sessions[0].checkpoints.length, 1);
+  assert.deepEqual(disk.data.rewindActions, { seOld: history }, 'a field of the whole copy is kept too');
+});
+
 test('a change sent twice (its answer was lost) is applied once', async () => {
   const before = (await get(user.token)).data;
   const p = { add: { replayedMs: 1000 } };

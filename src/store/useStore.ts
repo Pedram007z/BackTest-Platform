@@ -4,7 +4,7 @@ import { getSession, type Session as AuthSession } from '../lib/auth';
 import { DAY_MS, addDays, keyToMs, localDayKey, msToKey } from '../lib/calendar';
 import { BAR_MS, SYMBOL_MAP, pointValueUsd, priceAt, roundToTick, tradingDayStart } from '../lib/market';
 import { closeLots, exitPriceAt, lotsForRisk, sessionCommission, sessionSpread, type FillEvent } from '../lib/trading';
-import { planRewind, simulateTrade, withCheckpoint, type RewindPlan } from '../lib/rewind';
+import { planRewind, rewindBlocked, simulateTrade, withCheckpoint, type RewindPlan } from '../lib/rewind';
 import type { ChartPane, Checklist, GoToPreset, JournalEntry, LayoutId, NewsFilters, OrderType, PineScript, Session, Side, Strategy, Trade, UserProfile } from '../lib/types';
 import { local } from '../lib/storage';
 import { buildSeed, type SeedData } from './seed';
@@ -590,8 +590,8 @@ export const useStore = create<State>()(
       rewind: (sessionId, target) => {
         const state = get();
         const session = state.sessions.find((s) => s.id === sessionId);
-        // a prop challenge never goes back
-        if (!session || session.propId) return null;
+        // a prop challenge never goes back; nor does an old session to where its old history is needed
+        if (!session || rewindBlocked(session, state.trades, target)) return null;
         const plan = planRewind(session, state.trades, target);
         if (!plan) return null;
         const after = new Map(plan.trades.map((t) => [t.id, t]));
