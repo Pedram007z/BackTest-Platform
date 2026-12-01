@@ -42,21 +42,128 @@ export function withCheckpoint(session: Session, trades: Trade[]): ReplayCheckpo
   return [...kept, { cursor: session.cursor, live }].slice(-MAX_CHECKPOINTS);
 }
 
-/** Whether a session carries the old order history (`rewindActions`), which this version does not read. */
+/**
+ * Sessions saved by the site's earlier version have no checkpoints: each order change was kept in
+ * `session.rewindActions` instead, as `{ tradeId, time, before }`: the trade it changed, the replay
+ * position (market time, ms) and the whole trade just before the change (null: the change created
+ * it). That version kept the last 300 changes. The position is read from `time` (or `cursor` / `at`).
+ */
+interface OldAction {
+  tradeId: string;
+  time: number;
+  before: Trade | null;
+  /** The entry as it is saved (kept unchanged when the history is trimmed). */
+  raw: unknown;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const STATUSES = new Set(['pending', 'open', 'closed', 'cancelled']);
+const tradeLike = (v: Record<string, unknown>) =>
+  typeof v.status === 'string' &&
+  STATUSES.has(v.status) &&
+  ['entry', 'sl', 'tp', 'lots', 'placedTime', 'openTime'].every((k) => typeof v[k] === 'number' && Number.isFinite(v[k] as number)) &&
+  Array.isArray(v.partials);
+
+/** Whether a session carries the earlier version's order history (`rewindActions`). */
 export function hasLegacyHistory(session: Session): boolean {
   const h = session.rewindActions;
   if (Array.isArray(h)) return h.length > 0;
   return !!h && typeof h === 'object' && Object.keys(h).length > 0;
 }
 
+/** The old history in the order it was kept, or null when any entry can't be read (then nothing is guessed from it). */
+function readOldHistory(session: Session): OldAction[] | null {
+  const h = session.rewindActions;
+  if (!Array.isArray(h)) return null;
+  const out: OldAction[] = [];
+  for (const raw of h) {
+    if (!isObj(raw) || typeof raw.tradeId !== 'string' || !raw.tradeId) return null;
+    const time = [raw.time, raw.cursor, raw.at].find((v) => typeof v === 'number' && Number.isFinite(v)) as number | undefined;
+    if (time === undefined || !('before' in raw)) return null;
+    const before = raw.before;
+    if (before !== null && (!isObj(before) || !tradeLike(before) || (before.id !== undefined && before.id !== raw.tradeId))) return null;
+    out.push({ tradeId: raw.tradeId, time, before: before as Trade | null, raw });
+  }
+  return out;
+}
+
+/**
+ * The session's live trades just before this version's first order action in a session that has the
+ * old history (and so no checkpoints yet): with it, a rewind to before that action still finds the
+ * trades as the old version left them, though this version changed them since. Returned to be kept
+ * on the session as `legacyBase`; undefined when there is nothing to keep.
+ */
+export function legacyBaseFor(session: Session, tradesBefore: Trade[]): ReplayCheckpoint | undefined {
+  if (!hasLegacyHistory(session) || session.legacyBase || session.checkpoints?.length) return undefined;
+  const live = tradesBefore.filter((t) => t.sessionId === session.id && isLive(t)).map(({ journal: _journal, ...t }) => t as Trade);
+  return { cursor: session.cursor, live };
+}
+
+/** Nothing in the trade happened after `to`: placed, filled, partly closed and closed by then. */
+const settledBy = (t: Trade, to: number) =>
+  t.placedTime <= to &&
+  (t.status === 'pending' || t.status === 'cancelled' || t.openTime <= to) &&
+  t.partials.every((p) => p.time <= to) &&
+  (t.status !== 'closed' || (t.closeTime !== undefined && t.closeTime <= to));
+
+/** Finished by `to`: nothing can change it after. */
+const closedBy = (t: Trade, to: number) => t.status === 'closed' && t.closeTime !== undefined && t.closeTime <= to;
+
+/**
+ * The session's trades at `to` rebuilt from the old history, for a rewind with no checkpoint at or
+ * before `to`. Each trade starts from its state now (or, when this version changed it since, from
+ * `legacyBase`); the old changes kept after `to` are undone from the last to the first, each one
+ * putting its `before` in place of the trade (null: the trade did not exist yet, and goes). Null when
+ * the history can't tell a trade's state at `to`: it can't be read, it was trimmed before the trade's
+ * changes after `to` (the oldest kept entry is after `to` and the trade's creation is not kept), this
+ * version changed the trade and no `legacyBase` was kept, or the result still shows something that
+ * happened after `to` (a fill, a partial close or a close that the history did not record).
+ */
+function fromOldHistory(session: Session, mine: Trade[], to: number): { trades: Trade[]; history: unknown } | null {
+  const placed = mine.filter((t) => t.placedTime <= to);
+  const need = placed.filter((t) => !closedBy(t, to));
+  const acts = readOldHistory(session);
+  if (!need.length) return { trades: placed, history: acts ? acts.filter((a) => a.time <= to).map((a) => a.raw) : session.rewindActions };
+  if (!acts) return null;
+  const oldest = Math.min(...acts.map((a) => a.time));
+  const base = session.legacyBase ? new Map(session.legacyBase.live.map((t) => [t.id, t])) : null;
+  const changedSince = !base && !!session.checkpoints?.length;
+  const trades: Trade[] = [];
+  for (const t of placed) {
+    if (closedBy(t, to)) {
+      trades.push(t);
+      continue;
+    }
+    const created = acts.some((a) => a.tradeId === t.id && a.before === null);
+    if (to < oldest && !created) return null;
+    // stable by time: changes at the same position stay in the order they were made
+    const later = acts.filter((a) => a.tradeId === t.id && a.time > to).sort((a, b) => a.time - b.time);
+    let state: Trade | null;
+    if (later.length) {
+      state = t;
+      for (let i = later.length - 1; i >= 0; i--) state = later[i].before;
+    } else if (base) {
+      state = base.get(t.id) ?? t;
+    } else if (changedSince) {
+      return null;
+    } else {
+      state = t;
+    }
+    if (state === null) continue;
+    const rebuilt = { ...state, id: t.id, sessionId: t.sessionId, journal: t.journal } as Trade;
+    if (!rebuilt.journal) delete rebuilt.journal;
+    if (!settledBy(rebuilt, to)) return null;
+    trades.push(rebuilt);
+  }
+  return { trades, history: acts.filter((a) => a.time <= to).map((a) => a.raw) };
+}
+
 /**
  * Why a session can't go back to `target`, or null when it can:
  * - 'prop': a prop challenge never goes back;
- * - 'legacy': the session was saved by an earlier version of the site, which kept its orders' history in
- *   `rewindActions` instead of checkpoints. Where no checkpoint is at or before the new cursor, the orders
- *   placed by then (open or pending now, closed after it, or cancelled) would come back as they are now,
- *   with a later stop or target, so the rewind is refused. Going back to before those orders were placed
- *   (they are removed), or to after the session's first checkpoint, works.
+ * - 'legacy': a session saved by the site's earlier version (see `fromOldHistory`), where no checkpoint
+ *   is at or before the new cursor and the old history is not enough to tell its orders' state there.
+ *   Nothing is guessed: the rewind is refused.
  */
 export function rewindBlocked(session: Session, all: Trade[], target: number): 'prop' | 'legacy' | null {
   if (session.propId) return 'prop';
@@ -64,10 +171,7 @@ export function rewindBlocked(session: Session, all: Trade[], target: number): '
   const to = Math.max(keyToMs(session.startDate), Math.min(target, session.cursor));
   if (to >= session.cursor) return null;
   if ((session.checkpoints ?? []).some((c) => c.cursor <= to)) return null;
-  const unknown = all.some(
-    (t) => t.sessionId === session.id && t.placedTime <= to && !(t.status === 'closed' && t.closeTime !== undefined && t.closeTime <= to),
-  );
-  return unknown ? 'legacy' : null;
+  return fromOldHistory(session, all.filter((t) => t.sessionId === session.id), to) ? null : 'legacy';
 }
 
 export interface RewindPlan {
@@ -83,6 +187,8 @@ export interface RewindPlan {
   checkpoints: ReplayCheckpoint[];
   /** Where the bars are replayed from (the checkpoint used), or null when nothing is replayed. */
   from: number | null;
+  /** Rebuilt from the old history: its entries that stay (those up to `to`); `legacyBase` is dropped. */
+  oldHistory?: { rewindActions: unknown };
 }
 
 /**
@@ -91,7 +197,9 @@ export interface RewindPlan {
  * at or before it (see `withCheckpoint`), and the bars from there to the new cursor are replayed
  * with the same rules as the forward replay: fills, stops, targets and the trader's changes after
  * it are undone, and everything done up to it (at the new cursor itself too) stays.
- * Trades from before checkpoints existed (and before the oldest kept one) stay as they are.
+ * With no checkpoint there, a session saved by the earlier version is rebuilt from its old history
+ * (see `fromOldHistory`; null when it is not enough, as `rewindBlocked` says). Other trades from
+ * before checkpoints existed (and before the oldest kept one) stay as they are.
  * Null when the target is not before the cursor. The session's start is the limit.
  */
 export function planRewind(session: Session, all: Trade[], target: number): RewindPlan | null {
@@ -99,10 +207,31 @@ export function planRewind(session: Session, all: Trade[], target: number): Rewi
   if (to >= session.cursor) return null;
   const checkpoints = (session.checkpoints ?? []).filter((c) => c.cursor <= to);
   const base = checkpoints[checkpoints.length - 1];
-  const live = new Map((base?.live ?? []).map((t) => [t.id, t]));
   const mine = all.filter((t) => t.sessionId === session.id);
   const removed = mine.filter((t) => t.placedTime > to);
   const now = new Map(mine.map((t) => [t.id, t]));
+  const changedFrom = (trades: Trade[]) =>
+    trades.filter((t) => {
+      const n = now.get(t.id);
+      return !!n && (n.status !== t.status || n.sl !== t.sl || n.tp !== t.tp || n.entry !== t.entry || n.lots !== t.lots || n.partials.length !== t.partials.length);
+    });
+
+  if (!base && hasLegacyHistory(session)) {
+    const old = fromOldHistory(session, mine, to);
+    if (!old) return null;
+    const kept = new Set(old.trades.map((t) => t.id));
+    return {
+      to,
+      removed: mine.filter((t) => !kept.has(t.id)),
+      changed: changedFrom(old.trades),
+      trades: old.trades,
+      checkpoints,
+      from: null,
+      oldHistory: { rewindActions: old.history },
+    };
+  }
+
+  const live = new Map((base?.live ?? []).map((t) => [t.id, t]));
   let trades = mine
     .filter((t) => t.placedTime <= to)
     .map((t) => {
@@ -110,9 +239,5 @@ export function planRewind(session: Session, all: Trade[], target: number): Rewi
       return was ? ({ ...was, journal: t.journal } as Trade) : t;
     });
   if (base) trades = trades.map((t) => (live.has(t.id) ? simulateTrade(t, base.cursor, to, []) : t));
-  const changed = trades.filter((t) => {
-    const n = now.get(t.id);
-    return !!n && (n.status !== t.status || n.sl !== t.sl || n.tp !== t.tp || n.entry !== t.entry || n.lots !== t.lots || n.partials.length !== t.partials.length);
-  });
-  return { to, removed, changed, trades, checkpoints, from: base ? base.cursor : null };
+  return { to, removed, changed: changedFrom(trades), trades, checkpoints, from: base ? base.cursor : null };
 }

@@ -197,8 +197,8 @@ test('a copy saved by the site\u2019s earlier version keeps its old rewind histo
   const { join } = await import('node:path');
   const { flushWorkspaces } = await import('../src/workspace');
   const old = await s.signIn('09350000077', 'کاربر قدیمی');
-  // as the earlier version left it on disk: a session with no checkpoints and its history (format unknown here)
-  const history = [{ tradeId: 'tOld', cursor: start + 15 * 300_000, sl: 1.099 }];
+  // as the earlier version left it on disk: a session with no checkpoints and its changes in rewindActions
+  const history = [{ tradeId: 'tOld', time: start + 15 * 300_000, before: null }];
   const dir = join(process.env.DATA_DIR!, 'workspaces');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${old.user.id}.json`);

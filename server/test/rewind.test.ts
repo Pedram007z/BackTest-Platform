@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { msToKey } from '../../src/lib/calendar';
 import { BAR_MS, dayIndexOf, marketSource, setRemoteDay, setRemoteMinutes } from '../../src/lib/market';
-import { planRewind, rewindBlocked, simulateTrade, withCheckpoint } from '../../src/lib/rewind';
+import { legacyBaseFor, planRewind, rewindBlocked, simulateTrade, withCheckpoint, type RewindPlan } from '../../src/lib/rewind';
 import { closeLots } from '../../src/lib/trading';
 import type { Session, Trade } from '../../src/lib/types';
 
@@ -29,9 +29,9 @@ before(() => {
 /**
  * The store's order actions in miniature: every action records a checkpoint (withCheckpoint),
  * advance replays the bars, rewind applies planRewind (unless rewindBlocked refuses it, as the store does).
- * `legacy`: a session of the site's earlier version, which recorded no checkpoints but kept its orders'
- * history in `rewindActions` (its entries' format is not known here; this only fills the field), until
- * `update()` (the new version) takes over.
+ * `legacy`: a session of the site's earlier version, which recorded no checkpoints but kept each order
+ * change in `rewindActions` ({ tradeId, time, before }, the last 300), until `update()` (this version)
+ * takes over and, as the store does, keeps `legacyBase` at its first action.
  */
 function replay(opts: { legacy?: boolean; session?: Partial<Session> } = {}) {
   let legacy = !!opts.legacy;
@@ -53,8 +53,16 @@ function replay(opts: { legacy?: boolean; session?: Partial<Session> } = {}) {
   const act = (next: Trade[]) => {
     const was = trades;
     trades = next;
-    if (legacy) session = { ...session, rewindActions: [...((session.rewindActions as unknown[]) ?? []), { cursor: session.cursor, before: was.length }] };
-    else session = { ...session, checkpoints: withCheckpoint(session, trades) };
+    if (legacy) {
+      // each changed trade, whole, as it was before the change (null: the change created it)
+      const prev = new Map(was.map((t) => [t.id, t]));
+      const entries = next.filter((t) => prev.get(t.id) !== t).map((t) => ({ tradeId: t.id, time: session.cursor, before: prev.get(t.id) ?? null }));
+      session = { ...session, rewindActions: [...((session.rewindActions as unknown[]) ?? []), ...entries].slice(-300) };
+    } else {
+      const legacyBase = legacyBaseFor(session, was);
+      if (legacyBase) session = { ...session, legacyBase };
+      session = { ...session, checkpoints: withCheckpoint(session, trades) };
+    }
   };
   const r = {
     get session() {
@@ -106,7 +114,7 @@ function replay(opts: { legacy?: boolean; session?: Partial<Session> } = {}) {
       const plan = planRewind(session, trades, target);
       if (plan) {
         trades = plan.trades;
-        session = { ...session, cursor: plan.to, checkpoints: plan.checkpoints };
+        session = applied(session, plan);
       }
       return plan;
     },
@@ -205,44 +213,163 @@ test('a journal written after the rewind point stays with a trade that stays', (
   assert.ok(r.session.checkpoints?.every((c) => c.live.every((t) => t.journal === undefined)));
 });
 
-/**
- * A session saved by the site's earlier version: no checkpoints, its history in `rewindActions`. A trade
- * opened at candle 10 and its stop moved at candle 15, then played to candle 20 (all in that version).
- */
-function oldSession() {
+/** The session after a rewind, as the store saves it. */
+function applied(session: Session, plan: RewindPlan): Session {
+  const next: Session = { ...session, cursor: plan.to, checkpoints: plan.checkpoints };
+  if (plan.oldHistory) {
+    next.rewindActions = plan.oldHistory.rewindActions;
+    delete next.legacyBase;
+  }
+  return next;
+}
+
+// ---------- sessions saved by the site's earlier version: no checkpoints, the changes in rewindActions ----------
+
+const CREATED = 1705305600000; // 2024-01-15 08:00 UTC: the trade is placed
+const BETWEEN = 1705305720000; // 08:02
+const MOVED = 1705305900000; // 08:05: its stop goes from 1.0900 to 1.0950
+
+/** The sample: a buy placed at CREATED with its stop at 1.09, moved to 1.095 at MOVED, played to 08:30. */
+function sample(history?: (first: Trade) => unknown[]) {
+  const first: Trade = {
+    id: 'tr1',
+    sessionId: 's1',
+    symbol: 'EURUSD',
+    side: 'buy',
+    orderType: 'market',
+    status: 'open',
+    entry: 1.1,
+    sl: 1.09,
+    tp: 1.12,
+    lots: 1,
+    initialLots: 1,
+    pointValue: 100_000,
+    risk: 1000,
+    riskPct: 1,
+    placedTime: CREATED,
+    openTime: CREATED,
+    partials: [],
+    executedAt: 0,
+  };
+  const session: Session = {
+    id: 's1',
+    name: 'old',
+    balance: 100_000,
+    symbols: ['EURUSD'],
+    startDate: msToKey(DAY),
+    endDate: msToKey(DAY),
+    cursor: CREATED + 30 * 60_000,
+    timeframe: '1m',
+    activeSymbol: 'EURUSD',
+    createdAt: 0,
+    rewindActions: history
+      ? history(first)
+      : [
+          { tradeId: 'tr1', time: CREATED, before: null },
+          { tradeId: 'tr1', time: MOVED, before: first },
+        ],
+  };
+  const trades: Trade[] = [{ ...first, sl: 1.095, journal: { notes: 'kept' } as never }];
+  return { session, trades };
+}
+
+/** A rewind as the store does it: refused when rewindBlocked says so, else planRewind applied. */
+function rewindOf(state: { session: Session; trades: Trade[] }, target: number) {
+  if (rewindBlocked(state.session, state.trades, target)) return null;
+  const plan = planRewind(state.session, state.trades, target);
+  return plan && { plan, session: applied(state.session, plan), trades: plan.trades };
+}
+
+const reopen = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+for (const reopened of [false, true]) {
+  test(`an old session${reopened ? ' (saved and opened again)' : ''}: rebuilt from rewindActions at ${BETWEEN}, ${MOVED} and before ${CREATED}`, () => {
+    const open = () => (reopened ? reopen(sample()) : sample());
+
+    // between the placement and the stop's move: open, with the first stop
+    const a = rewindOf(open(), BETWEEN);
+    assert.ok(a);
+    assert.equal(a.session.cursor, BETWEEN);
+    assert.equal(a.trades.length, 1);
+    assert.equal(a.trades[0].status, 'open');
+    assert.equal(a.trades[0].sl, 1.09);
+    assert.equal((a.trades[0].journal as { notes?: string } | undefined)?.notes, 'kept', 'the journal stays');
+    assert.deepEqual(a.plan.changed.map((t) => t.id), ['tr1']);
+    assert.equal(a.plan.from, null, 'no bars replayed');
+    assert.deepEqual(a.session.rewindActions, [{ tradeId: 'tr1', time: CREATED, before: null }], 'the move is undone, so it leaves the history');
+
+    // exactly when the stop was moved: the move stays
+    const b = rewindOf(open(), MOVED);
+    assert.ok(b);
+    assert.equal(b.trades[0].status, 'open');
+    assert.equal(b.trades[0].sl, 1.095);
+    assert.equal(b.plan.changed.length, 0);
+    assert.equal((b.session.rewindActions as unknown[]).length, 2);
+
+    // at the placement itself the trade is there; before it, it is not
+    assert.equal(rewindOf(open(), CREATED)?.trades[0].sl, 1.09);
+    const c = rewindOf(open(), CREATED - 60_000);
+    assert.ok(c);
+    assert.equal(c.trades.length, 0);
+    assert.deepEqual(c.plan.removed.map((t) => t.id), ['tr1']);
+    assert.deepEqual(c.session.rewindActions, []);
+
+    // a rewound session saved and opened again stays as it was rebuilt
+    const saved = reopen({ session: a.session, trades: a.trades });
+    assert.equal(saved.trades[0].sl, 1.09);
+    assert.equal(saved.session.cursor, BETWEEN);
+  });
+}
+
+test('an old session: the change\u2019s position may be saved as `cursor`', () => {
+  const s = sample((first) => [
+    { tradeId: 'tr1', cursor: CREATED, before: null },
+    { tradeId: 'tr1', cursor: MOVED, before: first },
+  ]);
+  assert.equal(rewindOf(s, BETWEEN)?.trades[0].sl, 1.09);
+});
+
+test('an old session whose history is not enough: refused, nothing guessed', () => {
+  // the earlier version kept the last 300 changes: the trade's placement and anything until MOVED are gone
+  const trimmed = sample((first) => [
+    { tradeId: 'tr1', time: MOVED, before: first },
+    ...Array.from({ length: 299 }, (_, i) => ({ tradeId: `gone${i}`, time: MOVED + (i + 1) * 1000, before: null })),
+  ]);
+  for (const state of [trimmed, reopen(trimmed)]) {
+    assert.equal(rewindBlocked(state.session, state.trades, BETWEEN), 'legacy');
+    assert.equal(rewindOf(state, BETWEEN), null);
+    assert.equal(rewindOf(state, MOVED)?.trades[0].sl, 1.095, 'from the oldest kept change on, it is complete');
+    assert.equal(rewindOf(state, CREATED - 60_000)?.trades.length, 0, 'before the placement needs no history');
+  }
+  // a history that can't be read
+  const unreadable = sample(() => [{ tradeId: 'tr1', when: 'yesterday' }]);
+  assert.equal(rewindBlocked(unreadable.session, unreadable.trades, BETWEEN), 'legacy');
+  assert.equal(rewindOf(unreadable, CREATED - 60_000)?.trades.length, 0);
+  // a whole trade that does not look like one
+  const broken = sample(() => [{ tradeId: 'tr1', time: MOVED, before: { sl: 1.09 } }]);
+  assert.equal(rewindBlocked(broken.session, broken.trades, BETWEEN), 'legacy');
+});
+
+test('an old session: a close the history did not record (a target hit by the bars) is not undone by guessing', () => {
+  const r = replay({ legacy: true });
+  r.advance(at(10));
+  const id = r.buy({ entry: 1.101, sl: 1.099, tp: 1.1015 });
+  r.advance(at(20));
+  assert.equal(r.trade(id)?.closeReason, 'tp');
+  assert.equal(r.rewind(at(12)), null);
+  assert.equal(r.trade(id)?.status, 'closed');
+  assert.ok(r.rewind(at(9)), 'before the placement still works');
+  assert.equal(r.trade(id), undefined);
+});
+
+/** The old version: a buy at candle 10, its stop moved at 15, played to 20; then this version moves it at 22 and 26. */
+function updated() {
   const r = replay({ legacy: true });
   r.advance(at(10));
   const id = r.buy({ entry: 1.101, sl: 1.099, tp: 1.12 });
   r.advance(at(15));
   r.modify(id, { sl: 1.1012 });
   r.advance(at(20));
-  assert.equal(r.session.checkpoints, undefined);
-  assert.ok(Array.isArray(r.session.rewindActions));
-  return { r, id };
-}
-
-for (const reopened of [false, true]) {
-  test(`an old session without checkpoints${reopened ? ' (saved and opened again)' : ''}: no rewind shows an order as it is now`, () => {
-    const { r, id } = oldSession();
-    if (reopened) r.reload();
-    // candle 12: the trade was open with its first stop (1.0990), which only the old history holds:
-    // refused instead of showing it with the stop moved at candle 15
-    assert.equal(rewindBlocked(r.session, [r.trade(id)!], at(12)), 'legacy');
-    assert.equal(r.rewind(at(12)), null);
-    assert.equal(r.session.cursor, at(20), 'nothing changed');
-    assert.equal(r.trade(id)?.status, 'open');
-    assert.equal(r.trade(id)?.sl, 1.1012);
-    // candle 9: before the trade was placed, so it goes
-    const plan = r.rewind(at(9));
-    assert.ok(plan);
-    assert.deepEqual(plan.removed.map((t) => t.id), [id]);
-    assert.equal(r.trade(id), undefined);
-    assert.equal(r.session.cursor, at(9));
-  });
-}
-
-test('an old session after the update: from its first checkpoint on, rewinds bring back the earlier stop', () => {
-  const { r, id } = oldSession();
   r.reload();
   r.update();
   r.advance(at(22));
@@ -250,13 +377,35 @@ test('an old session after the update: from its first checkpoint on, rewinds bri
   r.advance(at(26));
   r.modify(id, { sl: 1.1022 });
   r.advance(at(30));
-  // candle 24: after the first checkpoint (22), the stop as it was then
-  assert.equal(r.rewind(at(21)), null, 'before it, the old history would be needed');
-  const plan = r.rewind(at(24));
-  assert.ok(plan);
-  assert.equal(r.trade(id)?.status, 'open');
-  assert.equal(r.trade(id)?.sl, 1.1018);
-  assert.equal(r.session.rewindActions !== undefined, true, 'the old history is kept');
+  return { r, id };
+}
+
+test('an old session after the update: checkpoints after its first action, the old history before it', () => {
+  const one = updated();
+  assert.equal(one.r.session.legacyBase?.cursor, at(22));
+  assert.equal(one.r.session.legacyBase?.live[0].sl, 1.1012, 'as the old version left it');
+  assert.ok(one.r.rewind(at(24)));
+  assert.equal(one.r.trade(one.id)?.sl, 1.1018);
+
+  const two = updated();
+  assert.ok(two.r.rewind(at(21)));
+  assert.equal(two.r.trade(two.id)?.sl, 1.1012, 'before this version\u2019s first change');
+  assert.ok(two.r.rewind(at(12)));
+  assert.equal(two.r.trade(two.id)?.sl, 1.099);
+  assert.equal(two.r.trade(two.id)?.status, 'open');
+  // played on and changed again: the next rewind finds it as it is now
+  two.r.advance(at(14));
+  two.r.modify(two.id, { sl: 1.0995 });
+  two.r.advance(at(18));
+  assert.ok(two.r.rewind(at(13)));
+  assert.equal(two.r.trade(two.id)?.sl, 1.099);
+
+  // changed by this version before it kept legacyBase: before its first checkpoint only the old history tells
+  const three = updated();
+  const s = { ...three.r.session };
+  delete s.legacyBase;
+  assert.equal(rewindBlocked(s, [three.r.trade(three.id)!], at(21)), 'legacy');
+  assert.equal(rewindBlocked(s, [three.r.trade(three.id)!], at(12)), null);
 });
 
 test('an old session: orders closed before the rewind point do not stop it', () => {
@@ -288,4 +437,8 @@ test('a session without checkpoints or old history rewinds as before; a prop cha
   assert.equal(prop.rewind(at(4)), null);
   assert.equal(prop.session.cursor, at(6));
   assert.equal(prop.trade(p)?.status, 'open');
+  // an old prop session too
+  const oldProp = sample();
+  oldProp.session.propId = 'pa1';
+  assert.equal(rewindBlocked(oldProp.session, oldProp.trades, BETWEEN), 'prop');
 });

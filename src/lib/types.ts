@@ -86,11 +86,14 @@ export interface Session {
   /** A phase of a prop challenge account (lib/prop): its rules apply, rewinding is off. */
   propId?: string;
   /**
-   * The order history for rewinds that sessions saved by an earlier version of the site carry (their
-   * stops and targets before each change). Its format is not in this code, so it is kept as it is and
-   * not read: a rewind that would need it is refused (see `rewindBlocked` in lib/rewind).
+   * The order history that sessions saved by the site's earlier version carry instead of checkpoints:
+   * `{ tradeId, time, before }` per change, `before` being the whole trade before it (null: the change
+   * created it). A rewind with no checkpoint at or before its target rebuilds the trades from it
+   * (lib/rewind); kept as it is saved, trimmed to the entries up to the cursor by such a rewind.
    */
   rewindActions?: unknown;
+  /** In a session with that old history: its live trades just before this version's first order action there (lib/rewind `legacyBaseFor`). */
+  legacyBase?: ReplayCheckpoint;
 }
 
 /**
