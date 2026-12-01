@@ -4,7 +4,7 @@ import { getSession, type Session as AuthSession } from '../lib/auth';
 import { DAY_MS, addDays, keyToMs, localDayKey, msToKey } from '../lib/calendar';
 import { BAR_MS, SYMBOL_MAP, pointValueUsd, priceAt, roundToTick, tradingDayStart } from '../lib/market';
 import { closeLots, exitPriceAt, lotsForRisk, sessionCommission, sessionSpread, type FillEvent } from '../lib/trading';
-import { planRewind, rewindBlocked, simulateTrade, withCheckpoint, type RewindPlan } from '../lib/rewind';
+import { legacyBaseFor, planRewind, rewindBlocked, simulateTrade, withCheckpoint, type RewindPlan } from '../lib/rewind';
 import type { ChartPane, Checklist, GoToPreset, JournalEntry, LayoutId, NewsFilters, OrderType, PineScript, Session, Side, Strategy, Trade, UserProfile } from '../lib/types';
 import { local } from '../lib/storage';
 import { buildSeed, type SeedData } from './seed';
@@ -598,7 +598,16 @@ export const useStore = create<State>()(
         set({
           // the other sessions' trades and the order of the list stay as they are
           trades: state.trades.flatMap((t) => (t.sessionId !== sessionId ? [t] : after.has(t.id) ? [after.get(t.id)!] : [])),
-          sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, cursor: plan.to, checkpoints: plan.checkpoints, lastOpenedAt: Date.now() } : s)),
+          sessions: state.sessions.map((s) => {
+            if (s.id !== sessionId) return s;
+            const next: Session = { ...s, cursor: plan.to, checkpoints: plan.checkpoints, lastOpenedAt: Date.now() };
+            // rebuilt from the old history: its entries after the new cursor are undone
+            if (plan.oldHistory) {
+              next.rewindActions = plan.oldHistory.rewindActions;
+              delete next.legacyBase;
+            }
+            return next;
+          }),
         });
         return plan;
       },
@@ -682,7 +691,10 @@ function afterAction(s: State, sessionId: string | undefined, trades: Trade[]): 
     trades,
     sessions: s.sessions.map((x) => {
       if (x.id !== sessionId) return x;
-      return { ...x, checkpoints: withCheckpoint(x, trades) };
+      // a session from the earlier version keeps its trades as they were before this version's first action
+      const legacyBase = legacyBaseFor(x, s.trades);
+      const y = legacyBase ? { ...x, legacyBase } : x;
+      return { ...y, checkpoints: withCheckpoint(y, trades) };
     }),
   };
 }
